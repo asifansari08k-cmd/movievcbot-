@@ -29,10 +29,10 @@ from pytgcalls import PyTgCalls, filters as fl
 from pytgcalls.types import AudioQuality, MediaStream, Update, VideoQuality
 
 # ================= CONFIG =================
-API_ID = 12345678
-API_HASH = "your_api_hash"
-BOT_TOKEN = "your_bot_token"
-STRING_SESSION = "your_assistant_string_session"
+API_ID = 37314366
+API_HASH = "bd4c934697e7e91942ac911a5a287b46"
+BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
+STRING_SESSION = "BQG2RvEASOIy28i0yono4eN7mB4agk_bkVxV9MIxCKue2XJIF8JW1UlCUqE7PVktNCxVaMEpO6qPddGvCB13l-Zi1CjP_fago76vpKz1KHj5v9sRfzz6yofE0muFVmcvxRg_eOvewedpMjldz_3M84kekqpXI2SvtYFqCIQOXQjaC2oC0_xXerPusxnvIWvyXEak4ZFeLkK3V0EtxGrK75HhhvuVfdHRPeAufcGQAQ3ZybVCMLi7CcHGC4RE1O07WEKRkw4BLbiuR3R_jw8CvEWxfqXQyXd-91PiQZfKqDBAeqQ9gFrHENdwiFmkYhwrRVGXTfn4bJMSN3rcmjq65KW7uTnb8QAAAAH2H_9NAA"
 
 STREAM_PORT = 8080
 CHUNK_SIZE = 1024 * 1024  # 1 MiB Telegram chunk
