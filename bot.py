@@ -1,7 +1,9 @@
 import asyncio
 import html
 import json
+import os
 import re
+import sys
 import time
 import traceback
 from collections import OrderedDict, defaultdict
@@ -17,11 +19,13 @@ except ImportError:
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
+import aiohttp
 from aiohttp import web
 from pyrogram import Client, enums, filters, idle
 from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.types import (
     CallbackQuery,
+    ForceReply,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -32,19 +36,30 @@ API_ID = 37314366
 API_HASH = "bd4c934697e7e91942ac911a5a287b46"
 BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
 
-# Telegram "Stream With..." details (baad me /setrtmp se bhi change kar sakte ho)
+# Default Telegram "Stream With..." details (bot se /rtmp ya ⚙ RTMP se change kar sakte ho)
 RTMP_SERVER_URL = "rtmps://dc5-1.rtmp.t.me/s/"
 RTMP_STREAM_KEY = "5945022576:78EXt6purLUEhAUcU9qTjA"
 
+RTMP_CONFIG_FILE = "rtmp_config.json"
+
+# GitHub Restart integration
+GITHUB_REPO = os.getenv("GITHUB_REPOSITORY", "")
+GITHUB_TOKEN = os.getenv("GH_PAT") or os.getenv("GITHUB_TOKEN", "")
+GITHUB_RUN_ID = os.getenv("GITHUB_RUN_ID", "")
+GITHUB_REF_NAME = os.getenv("GITHUB_REF_NAME", "main")
+RESTART_WORKFLOW_FILE = "restart.yml"
+
 STREAM_PORT = 8080
 CHUNK_SIZE = 1024 * 1024  # 1 MiB Telegram chunk
-MAX_CACHED_CHUNKS = 24    # ~24 MiB RAM LRU cache
-PREFETCH_AHEAD = 3        # 3 chunks read-ahead
-MAX_PARALLEL_FETCHES = 2  # Stable parallel limit (no DC drops)
-CHUNK_RETRIES = 4         # ConnectionError par auto-retry
-CACHE_TTL = 1800          # 30 min message cache
+
+MAX_CACHED_CHUNKS = 32    # ~32 MiB RAM LRU cache
+PREFETCH_AHEAD = 6        # 6 chunks read-ahead (smooth buffer)
+MAX_PARALLEL_FETCHES = 2  # Stable parallel limit (no DC drops / no FloodWait stalls)
+
+CHUNK_RETRIES = 4
+CACHE_TTL = 1800
 MAX_CACHE_ITEMS = 100
-MAX_AUTO_RECOVER = 3      # Stream crash par auto-resume attempts
+MAX_AUTO_RECOVER = 3
 # ==========================================
 
 bot = Client(
@@ -62,10 +77,73 @@ rtmp_config: dict[int, tuple[str, str]] = {}
 msg_cache: dict[str, tuple[Message, float]] = {}
 active_streams: dict[int, dict] = {}
 chat_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+custom_seek_prompts: dict[int, int] = {}
+rtmp_setup_prompts: dict[int, int] = {}
 
 chunk_cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
 inflight_chunks: dict[tuple[str, int], asyncio.Task] = {}
 fetch_semaphore = asyncio.Semaphore(MAX_PARALLEL_FETCHES)
+http_runner: web.AppRunner | None = None
+
+
+# ================= RTMP CONFIG PERSISTENCE =================
+def load_rtmp_config():
+    if not os.path.exists(RTMP_CONFIG_FILE):
+        return
+    try:
+        with open(RTMP_CONFIG_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for k, v in data.items():
+            if isinstance(v, list) and len(v) == 2:
+                rtmp_config[int(k)] = (str(v[0]), str(v[1]))
+    except Exception as e:
+        print(f"[RTMP CONFIG] Load error: {e}")
+
+
+def save_rtmp_config():
+    try:
+        data = {str(k): [v[0], v[1]] for k, v in rtmp_config.items()}
+        with open(RTMP_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[RTMP CONFIG] Save error: {e}")
+
+
+def parse_rtmp_input(raw: str, chat_id: int) -> tuple[str, str] | None:
+    text = raw.strip()
+    if not text:
+        return None
+
+    if text.startswith(("rtmp://", "rtmps://")):
+        if "/" not in text.split("://", 1)[1]:
+            return None
+        server, key = text.rsplit("/", 1)
+        server = server.strip().rstrip("/")
+        key = key.strip().lstrip("/")
+        if server and key:
+            return server, key
+        return None
+
+    parts = text.split()
+    if len(parts) >= 2 and (
+        parts[0].startswith("rtmp://") or parts[0].startswith("rtmps://")
+    ):
+        server = parts[0].strip().rstrip("/")
+        key = parts[1].strip().lstrip("/")
+        if server and key:
+            return server, key
+        return None
+
+    if len(parts) == 1 and ":" in parts[0] and not parts[0].startswith("http"):
+        cur_server, _ = rtmp_config.get(
+            chat_id, (RTMP_SERVER_URL, RTMP_STREAM_KEY)
+        )
+        return cur_server.strip().rstrip("/"), parts[0].strip().lstrip("/")
+
+    return None
+
+
+load_rtmp_config()
 
 
 # ================= HELPERS =================
@@ -94,7 +172,6 @@ def parse_tg_link(url: str):
 
 
 def normalize_direct_url(url: str) -> str:
-    """Pixeldrain share link ko direct stream URL me badalta hai."""
     pd = re.match(r"https?://(?:www\.)?pixeldrain\.com/u/([a-zA-Z0-9]+)", url)
     if pd:
         return f"https://pixeldrain.com/api/file/{pd.group(1)}"
@@ -120,31 +197,54 @@ def format_duration(seconds: int | float | None) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d}" if hrs else f"{mins:02d}:{secs:02d}"
 
 
-def parse_timestamp(raw: str, current_pos: int = 0) -> int | None:
-    raw = raw.strip()
+def parse_time_input(
+    raw: str, current_pos: int = 0, default_relative: bool = False
+) -> int | None:
+    raw = raw.strip().lower()
     if not raw:
         return None
 
-    sign = 0
+    sign = 1
+    is_relative = default_relative
     if raw[0] in ("+", "-"):
         sign = 1 if raw[0] == "+" else -1
-        raw = raw[1:]
+        is_relative = True
+        raw = raw[1:].strip()
+        if not raw:
+            return None
 
-    parts = raw.split(":")
-    if not all(p.isdigit() for p in parts) or len(parts) > 3:
-        return None
+    total: float | None = None
 
-    nums = [int(p) for p in parts]
-    if len(nums) == 1:
-        total = nums[0]
-    elif len(nums) == 2:
-        total = nums[0] * 60 + nums[1]
+    unit_re = re.compile(
+        r"^(?:(?P<h>\d+(?:\.\d+)?)\s*h(?:rs?|ours?)?)?\s*"
+        r"(?:(?P<m>\d+(?:\.\d+)?)\s*m(?:ins?|inutes?)?)?\s*"
+        r"(?:(?P<s>\d+(?:\.\d+)?)\s*s(?:ecs?|econds?)?)?$"
+    )
+    m = unit_re.match(raw)
+    if m and any(m.group(g) is not None for g in ("h", "m", "s")):
+        h = float(m.group("h") or 0)
+        mi = float(m.group("m") or 0)
+        se = float(m.group("s") or 0)
+        total = h * 3600 + mi * 60 + se
     else:
-        total = nums[0] * 3600 + nums[1] * 60 + nums[2]
+        parts = raw.split(":")
+        if 1 <= len(parts) <= 3 and all(p.isdigit() for p in parts):
+            nums = [int(p) for p in parts]
+            if len(nums) == 1:
+                total = nums[0]
+            elif len(nums) == 2:
+                total = nums[0] * 60 + nums[1]
+            else:
+                total = nums[0] * 3600 + nums[1] * 60 + nums[2]
+        else:
+            return None
 
-    if sign != 0:
-        return max(0, current_pos + (sign * total))
-    return max(0, total)
+    if total is None:
+        return None
+    total_int = int(round(total))
+    if is_relative:
+        return max(0, current_pos + sign * total_int)
+    return max(0, total_int)
 
 
 def get_current_position(info: dict) -> int:
@@ -172,7 +272,16 @@ def build_controls(paused: bool = False) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("30s »", callback_data="vc_seek_fwd"),
             ],
             [
+                InlineKeyboardButton("⏪ -5m", callback_data="vc_seek_m5"),
+                InlineKeyboardButton("⏱ Custom", callback_data="vc_custom_seek"),
+                InlineKeyboardButton("+5m ⏩", callback_data="vc_seek_p5"),
+            ],
+            [
                 InlineKeyboardButton("▢ Stop", callback_data="vc_stop"),
+                InlineKeyboardButton("⚙ RTMP", callback_data="vc_rtmp_setup"),
+                InlineKeyboardButton("🔄 Restart", callback_data="vc_restart"),
+            ],
+            [
                 InlineKeyboardButton("✕ Close", callback_data="vc_close"),
             ],
         ]
@@ -228,6 +337,81 @@ async def get_cached_message(chat_id: int | str, msg_id: int) -> Message | None:
     return msg
 
 
+# ================= GITHUB RESTART =================
+async def trigger_github_restart(chat_id: int, reason: str = "bot_restart") -> tuple[bool, str]:
+    if not GITHUB_REPO or not GITHUB_TOKEN:
+        return False, "GITHUB_REPO ya GITHUB_TOKEN environment me nahi mila."
+
+    url = (
+        f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/"
+        f"{RESTART_WORKFLOW_FILE}/dispatches"
+    )
+    headers = {
+        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    payload = {
+        "ref": GITHUB_REF_NAME or "main",
+        "inputs": {
+            "old_run_id": str(GITHUB_RUN_ID or ""),
+            "chat_id": str(chat_id),
+            "reason": reason,
+        },
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, headers=headers, json=payload) as resp:
+                text = await resp.text()
+                if resp.status in (200, 201, 204):
+                    return True, "restart.yml dispatched"
+                return False, f"GitHub API {resp.status}: {text[:200]}"
+    except Exception as e:
+        return False, str(e)
+
+
+async def graceful_shutdown_and_exit():
+    print("[RESTART] Shutting down current bot instance...")
+    for info in list(active_streams.values()):
+        await stop_ffmpeg_process(info)
+    active_streams.clear()
+    if http_runner:
+        with suppress(Exception):
+            await http_runner.cleanup()
+    with suppress(Exception):
+        await bot.stop()
+    os._exit(0)
+
+
+async def restart_bot_flow(chat_id: int, reply_to: Message | None, reason: str = "manual"):
+    msg = None
+    if reply_to:
+        msg = await reply_to.reply(
+            "<b>▸ ʀᴇsᴛᴀʀᴛɪɴɢ...</b>\n"
+            "<blockquote><code>Purana action cancel karke naya action start kiya ja raha hai...</code></blockquote>"
+        )
+    ok, info = await trigger_github_restart(chat_id, reason)
+    if not ok:
+        if msg:
+            await msg.edit(
+                "<b>▸ ʀᴇsᴛᴀʀᴛ ꜰᴀɪʟᴇᴅ</b>\n"
+                f"<blockquote><code>{html.escape(info)}</code></blockquote>"
+            )
+        return
+
+    if msg:
+        with suppress(Exception):
+            await msg.edit(
+                "<b>▸ ʀᴇsᴛᴀʀᴛ ᴛʀɪɢɢᴇʀᴇᴅ</b>\n"
+                "<blockquote>"
+                "<code>Old action band ho raha hai, restart.yml naya action ON kar dega.</code>\n"
+                "<code>10–20 second me bot wapas online ho jayega.</code>"
+                "</blockquote>"
+            )
+    await asyncio.sleep(1.5)
+    await graceful_shutdown_and_exit()
+
+
 # ================= RESILIENT CHUNK CACHE (AUTO-RETRY) =================
 async def _download_single_chunk(
     msg: Message, key: tuple[str, int], chunk_idx: int
@@ -244,16 +428,14 @@ async def _download_single_chunk(
                     return data
                 return b""
         except FloodWait as fw:
-            wait_sec = min(int(fw.value) + 1, 15)
+            wait_sec = min(int(fw.value) + 1, 60)
             print(f"[CHUNK] FloodWait {wait_sec}s on chunk {chunk_idx}")
             await asyncio.sleep(wait_sec)
             last_exc = fw
         except (ConnectionError, TimeoutError, OSError) as exc:
             last_exc = exc
             delay = min(0.6 * attempt, 3.0)
-            print(
-                f"[CHUNK] Retry {attempt}/{CHUNK_RETRIES} for chunk {chunk_idx}: {exc}"
-            )
+            print(f"[CHUNK] Retry {attempt}/{CHUNK_RETRIES} for chunk {chunk_idx}: {exc}")
             await asyncio.sleep(delay)
         except asyncio.CancelledError:
             raise
@@ -320,7 +502,6 @@ async def warmup_media(msg: Message, media):
 
 # ================= FFPROBE + FFMPEG RTMP ENGINE =================
 async def probe_media(url: str) -> dict:
-    """Video codec, resolution, duration aur audio tracks detect karta hai."""
     proc = await asyncio.create_subprocess_exec(
         "ffprobe",
         "-v", "quiet",
@@ -406,10 +587,8 @@ def build_ffmpeg_cmd(
         cmd += ["-map", f"0:a:{audio_index}?"]
 
     if can_copy_video:
-        # 100% Same-to-Same Original Channel Quality (Zero Re-encoding)
         cmd += ["-c:v", "copy"]
     else:
-        # HEVC / 10-bit MKV ke liye sharp high-bitrate H.264
         cmd += [
             "-c:v", "libx264",
             "-preset", "veryfast",
@@ -525,7 +704,6 @@ async def launch_rtmp_stream(chat_id: int, info: dict, start_sec: int = 0):
                         )
                 return
 
-            # Unexpected exit -> auto-resume from current position
             recover_count = info.get("recover_count", 0)
             if recover_count < MAX_AUTO_RECOVER:
                 info["recover_count"] = recover_count + 1
@@ -551,7 +729,6 @@ async def launch_rtmp_stream(chat_id: int, info: dict, start_sec: int = 0):
 
     info["monitor_task"] = asyncio.create_task(monitor_proc())
 
-    # 1.5s wait karke verify karo ki FFmpeg turant crash toh nahi hua
     await asyncio.sleep(1.5)
     if proc.returncode is not None and proc.returncode != 0:
         raise RuntimeError(
@@ -648,44 +825,150 @@ async def stream_handler(request: web.Request):
     return response
 
 
+# ================= SHARED SEEK HELPER =================
+async def perform_seek(
+    chat_id: int, target_sec: int, status_msg: Message | None = None
+) -> bool:
+    info = active_streams.get(chat_id)
+    if not info:
+        if status_msg:
+            await status_msg.edit(
+                "<blockquote><code>Abhi koi RTMP movie play nahi ho rahi.</code></blockquote>"
+            )
+        return False
+
+    dur = info.get("duration_sec")
+    if dur and target_sec >= max(1, int(dur) - 3):
+        if status_msg:
+            await status_msg.edit(
+                f"<blockquote><code>Video sirf {info['duration_str']} lambi hai.</code></blockquote>"
+            )
+        return False
+
+    async with chat_locks[chat_id]:
+        info["recover_count"] = 0
+        await launch_rtmp_stream(chat_id, info, start_sec=target_sec)
+        if status_msg:
+            info["status_msg"] = status_msg
+            await status_msg.edit(
+                render_now_playing(info, f"Seeked to {format_duration(target_sec)}"),
+                reply_markup=build_controls(paused=False),
+            )
+    return True
+
+
 # ================= BOT COMMANDS =================
 @bot.on_message(
     filters.command(["start", "help"], prefixes=["/", "!"], case_sensitive=False)
 )
 async def start_command(_, message: Message):
-    print(f"[CMD] /start in chat {message.chat.id}")
+    chat_id = message.chat.id
+    server, key = rtmp_config.get(chat_id, (RTMP_SERVER_URL, RTMP_STREAM_KEY))
     await message.reply(
         "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ (ᴏʀɪɢɪɴᴀʟ ʀᴛᴍᴘ)</b>\n"
         "<blockquote>"
         "<b>◈ Play :</b> <code>/play &lt;channel_link_ya_direct_url&gt;</code>\n"
-        "<b>◈ Seek :</b> <code>/seek 00:45:00</code> ya <code>/seek +30</code>\n"
-        "<b>◈ Audio :</b> <code>/audio 1</code> ya <code>/audio 2</code>\n"
+        "<b>◈ Forward :</b> <code>/fw 1:30</code> | <code>/fw 10m</code> | <code>/fw 1h30m</code>\n"
+        "<b>◈ Backward :</b> <code>/bw 1:30</code> | <code>/bw 10m</code>\n"
+        "<b>◈ Seek :</b> <code>/seek 01:30:00</code> | <code>/seek +1:30</code> | <code>/seek -10m</code>\n"
+        "<b>◈ Audio :</b> <code>/audio 1</code> | <code>/audio 2</code>\n"
         "<b>◈ Pause / Resume :</b> <code>/pause</code> | <code>/resume</code>\n"
         "<b>◈ Stop :</b> <code>/stop</code>\n"
-        "<b>◈ Set Key :</b> <code>/setrtmp &lt;url&gt; &lt;key&gt;</code>"
+        "<b>◈ RTMP Set :</b> <code>/rtmp</code>\n"
+        "<b>◈ Restart Bot :</b> <code>/restart</code>"
         "</blockquote>\n"
-        "<i>/play chalane ke baad Telegram me <b>Stream With... -> Start Streaming</b> tap karo.</i>"
+        f"<b>◈ Current RTMP Server :</b> <code>{html.escape(server)}</code>\n"
+        f"<b>◈ Current Key :</b> <code>{html.escape(key[:10])}...</code>",
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton(
+                        "⚙ Set / Change RTMP", callback_data="vc_rtmp_setup"
+                    ),
+                    InlineKeyboardButton(
+                        "🔄 Restart Bot", callback_data="vc_restart"
+                    ),
+                ]
+            ]
+        ),
     )
 
 
 @bot.on_message(
-    filters.command("setrtmp", prefixes=["/", "!"], case_sensitive=False)
+    filters.command(["restart"], prefixes=["/", "!"], case_sensitive=False)
 )
-async def setrtmp_command(_, message: Message):
-    if len(message.command) < 3:
+async def restart_command(_, message: Message):
+    await restart_bot_flow(
+        message.chat.id,
+        reply_to=message,
+        reason=f"command_by_{message.from_user.id if message.from_user else 'admin'}",
+    )
+
+
+async def send_rtmp_prompt(chat_id: int, reply_to: Message | None = None):
+    server, key = rtmp_config.get(chat_id, (RTMP_SERVER_URL, RTMP_STREAM_KEY))
+    text = (
+        "<b>▸ ʀᴛᴍᴘ sᴇᴛᴜᴘ</b>\n"
+        "<blockquote>"
+        f"<b>◈ Current Server :</b> <code>{html.escape(server)}</code>\n"
+        f"<b>◈ Current Key :</b> <code>{html.escape(key[:10])}...</code>\n\n"
+        "<b>Naya RTMP bhejne ke liye is message par reply karo:</b>\n"
+        "• <b>Full URL:</b> <code>rtmps://dc5-1.rtmp.t.me/s/5945022576:xxxx</code>\n"
+        "• <b>Server + Key:</b> <code>rtmps://dc5-1.rtmp.t.me/s/ YOUR_KEY</code>\n"
+        "• <b>Sirf Key:</b> <code>5945022576:xxxx</code>"
+        "</blockquote>"
+    )
+    if reply_to:
+        prompt = await reply_to.reply_text(
+            text,
+            reply_markup=ForceReply(
+                selective=True, placeholder="Paste full RTMP URL or Key here"
+            ),
+        )
+    else:
+        prompt = await bot.send_message(
+            chat_id,
+            text,
+            reply_markup=ForceReply(
+                selective=True, placeholder="Paste full RTMP URL or Key here"
+            ),
+        )
+    rtmp_setup_prompts[chat_id] = prompt.id
+
+
+@bot.on_message(
+    filters.command(["rtmp", "setrtmp"], prefixes=["/", "!"], case_sensitive=False)
+)
+async def rtmp_command(_, message: Message):
+    if len(message.command) >= 3:
+        server = message.command[1].strip().rstrip("/")
+        key = message.command[2].strip().lstrip("/")
+        rtmp_config[message.chat.id] = (server, key)
+        save_rtmp_config()
         return await message.reply(
-            "<b>▸ ʀᴛᴍᴘ sᴇᴛᴜᴘ</b>\n"
-            "<blockquote><code>/setrtmp rtmps://dc5-1.rtmp.t.me/s/ YOUR_STREAM_KEY</code></blockquote>"
+            "<b>▸ ʀᴛᴍᴘ ᴜᴘᴅᴀᴛᴇᴅ</b>\n"
+            f"<blockquote><b>◈ Server :</b> <code>{html.escape(server)}</code>\n"
+            f"<b>◈ Key :</b> <code>{html.escape(key[:12])}...</code></blockquote>"
         )
 
-    server = message.command[1].strip()
-    key = message.command[2].strip()
-    rtmp_config[message.chat.id] = (server, key)
-    await message.reply(
-        "<b>▸ ʀᴛᴍᴘ ᴜᴘᴅᴀᴛᴇᴅ</b>\n"
-        f"<blockquote><b>◈ Server :</b> <code>{html.escape(server)}</code>\n"
-        f"<b>◈ Key :</b> <code>{html.escape(key[:12])}...</code></blockquote>"
-    )
+    if len(message.command) == 2:
+        parsed = parse_rtmp_input(message.command[1], message.chat.id)
+        if not parsed:
+            return await message.reply(
+                "<blockquote><code>Format galat hai. Example:\n"
+                "/rtmp rtmps://dc5-1.rtmp.t.me/s/YOUR_KEY\n"
+                "ya sirf /rtmp bhejo aur prompt par reply karo.</code></blockquote>"
+            )
+        server, key = parsed
+        rtmp_config[message.chat.id] = (server, key)
+        save_rtmp_config()
+        return await message.reply(
+            "<b>▸ ʀᴛᴍᴘ ᴜᴘᴅᴀᴛᴇᴅ</b>\n"
+            f"<blockquote><b>◈ Server :</b> <code>{html.escape(server)}</code>\n"
+            f"<b>◈ Key :</b> <code>{html.escape(key[:12])}...</code></blockquote>"
+        )
+
+    await send_rtmp_prompt(message.chat.id, reply_to=message)
 
 
 @bot.on_message(
@@ -776,7 +1059,6 @@ async def play_command(_, message: Message):
         if probe.get("duration_sec"):
             duration_sec = probe["duration_sec"]
 
-        # H.264 8-bit hai toh 100% lossless direct copy; warna high-bitrate H.264
         can_copy_video = (v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p", ""))
         mode_tag = "Original Copy" if can_copy_video else f"{v_codec or 'HQ'} ➔ H.264"
         res_info = f"{width}x{height} • {mode_tag}" if width and height else mode_tag
@@ -784,7 +1066,6 @@ async def play_command(_, message: Message):
         clean_title = html.escape(raw_title[:55])
         requester = message.from_user.mention if message.from_user else "Admin"
 
-        # Purana stream band karo
         if old := active_streams.get(chat_id):
             await stop_ffmpeg_process(old)
 
@@ -841,38 +1122,86 @@ async def seek_command(_, message: Message):
     if len(message.command) < 2:
         return await message.reply(
             "<b>▸ sᴇᴇᴋ ᴜsᴀɢᴇ</b>\n"
-            "<blockquote><code>/seek 00:45:00</code> ya <code>/seek +30</code> / <code>/seek -30</code></blockquote>"
+            "<blockquote>"
+            "<code>/seek 01:30:00</code> = 1 ghanta 30 min par jump\n"
+            "<code>/seek +1:30</code> = 1 min 30 sec aage\n"
+            "<code>/seek -10m</code> = 10 min peeche\n"
+            "<code>/seek 90m</code> = 90 min par jump"
+            "</blockquote>"
         )
 
+    raw = message.command[1].strip()
     current_pos = get_current_position(info)
-    target_sec = parse_timestamp(message.command[1], current_pos=current_pos)
+    target_sec = parse_time_input(raw, current_pos=current_pos, default_relative=False)
     if target_sec is None:
         return await message.reply(
-            "<blockquote><code>Format galat hai. Example: /seek 15:30 ya /seek +60</code></blockquote>"
+            "<blockquote><code>Format galat hai. Example: /seek 01:30:00 | /seek +1:30 | /seek -10m</code></blockquote>"
         )
 
-    dur = info.get("duration_sec")
-    if dur and target_sec >= max(1, int(dur) - 3):
+    status_msg = await message.reply(
+        f"<blockquote><code>Seeking to {format_duration(target_sec)}...</code></blockquote>"
+    )
+    try:
+        await perform_seek(chat_id, target_sec, status_msg)
+    except Exception as e:
+        await status_msg.edit(
+            f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{format_error(e)}</code></blockquote>"
+        )
+
+
+async def _relative_seek_command(message: Message, forward: bool):
+    chat_id = message.chat.id
+    info = active_streams.get(chat_id)
+    if not info:
         return await message.reply(
-            f"<blockquote><code>Video sirf {info['duration_str']} lambi hai.</code></blockquote>"
+            "<blockquote><code>Abhi koi RTMP movie play nahi ho rahi.</code></blockquote>"
         )
 
-    async with chat_locks[chat_id]:
-        status_msg = await message.reply(
-            f"<blockquote><code>Seeking to {format_duration(target_sec)}...</code></blockquote>"
+    if len(message.command) < 2:
+        direction = "aage" if forward else "peeche"
+        cmd = "fw" if forward else "bw"
+        return await message.reply(
+            f"<b>▸ {cmd.upper()} ᴜsᴀɢᴇ</b>\n"
+            f"<blockquote><code>/{cmd} 1:30</code> = 1 min 30 sec {direction}\n"
+            f"<code>/{cmd} 10m</code> = 10 min {direction}\n"
+            f"<code>/{cmd} 1h30m</code> = 1 ghanta 30 min {direction}</blockquote>"
         )
-        try:
-            info["recover_count"] = 0
-            await launch_rtmp_stream(chat_id, info, start_sec=target_sec)
-            info["status_msg"] = status_msg
-            await status_msg.edit(
-                render_now_playing(info, f"Seeked to {format_duration(target_sec)}"),
-                reply_markup=build_controls(paused=False),
-            )
-        except Exception as e:
-            await status_msg.edit(
-                f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{format_error(e)}</code></blockquote>"
-            )
+
+    raw = message.command[1].strip()
+    signed = raw if raw[0] in ("+", "-") else (("+" if forward else "-") + raw)
+
+    current_pos = get_current_position(info)
+    target_sec = parse_time_input(signed, current_pos=current_pos, default_relative=True)
+    if target_sec is None:
+        return await message.reply(
+            "<blockquote><code>Format galat hai. Example: 1:30 | 10m | 1h30m</code></blockquote>"
+        )
+
+    status_msg = await message.reply(
+        f"<blockquote><code>Seeking to {format_duration(target_sec)}...</code></blockquote>"
+    )
+    try:
+        await perform_seek(chat_id, target_sec, status_msg)
+    except Exception as e:
+        await status_msg.edit(
+            f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{format_error(e)}</code></blockquote>"
+        )
+
+
+@bot.on_message(
+    filters.command(["forward", "fwd", "fw"], prefixes=["/", "!"], case_sensitive=False)
+)
+async def forward_command(_, message: Message):
+    await _relative_seek_command(message, forward=True)
+
+
+@bot.on_message(
+    filters.command(
+        ["backward", "bwd", "bw", "rew"], prefixes=["/", "!"], case_sensitive=False
+    )
+)
+async def backward_command(_, message: Message):
+    await _relative_seek_command(message, forward=False)
 
 
 @bot.on_message(
@@ -926,7 +1255,9 @@ async def pause_command(_, message: Message):
     chat_id = message.chat.id
     info = active_streams.get(chat_id)
     if not info:
-        return await message.reply("<blockquote><code>Koi active stream nahi hai.</code></blockquote>")
+        return await message.reply(
+            "<blockquote><code>Koi active stream nahi hai.</code></blockquote>"
+        )
 
     async with chat_locks[chat_id]:
         info["paused_pos"] = get_current_position(info)
@@ -945,7 +1276,9 @@ async def resume_command(_, message: Message):
     chat_id = message.chat.id
     info = active_streams.get(chat_id)
     if not info:
-        return await message.reply("<blockquote><code>Koi paused stream nahi hai.</code></blockquote>")
+        return await message.reply(
+            "<blockquote><code>Koi paused stream nahi hai.</code></blockquote>"
+        )
 
     async with chat_locks[chat_id]:
         pos = info["paused_pos"]
@@ -971,9 +1304,72 @@ async def stop_command(_, message: Message):
         )
 
 
+# ================= INTERACTIVE REPLIES (CUSTOM SEEK + RTMP SETUP) =================
+@bot.on_message(filters.text)
+async def text_reply_handler(_, message: Message):
+    chat_id = message.chat.id
+
+    rtmp_prompt_id = rtmp_setup_prompts.get(chat_id)
+    if (
+        rtmp_prompt_id
+        and message.reply_to_message
+        and message.reply_to_message.id == rtmp_prompt_id
+    ):
+        raw = (message.text or "").strip()
+        parsed = parse_rtmp_input(raw, chat_id)
+        if not parsed:
+            return await message.reply(
+                "<blockquote><code>Format samajh nahi aaya.\n"
+                "Full URL: rtmps://dc5-1.rtmp.t.me/s/KEY\n"
+                "ya Server + Key space se, ya sirf Key bhejo.</code></blockquote>"
+            )
+        server, key = parsed
+        rtmp_config[chat_id] = (server, key)
+        save_rtmp_config()
+        rtmp_setup_prompts.pop(chat_id, None)
+        return await message.reply(
+            "<b>▸ ʀᴛᴍᴘ sᴀᴠᴇᴅ</b>\n"
+            f"<blockquote><b>◈ Server :</b> <code>{html.escape(server)}</code>\n"
+            f"<b>◈ Key :</b> <code>{html.escape(key[:12])}...</code>\n\n"
+            "<i>Ab agla /play isi key par stream karega.</i></blockquote>"
+        )
+
+    prompt_id = custom_seek_prompts.get(chat_id)
+    if prompt_id and message.reply_to_message and message.reply_to_message.id == prompt_id:
+        info = active_streams.get(chat_id)
+        if not info:
+            return await message.reply(
+                "<blockquote><code>Koi active stream nahi hai.</code></blockquote>"
+            )
+
+        raw = (message.text or "").strip()
+        if not raw:
+            return
+
+        current_pos = get_current_position(info)
+        target_sec = parse_time_input(raw, current_pos=current_pos, default_relative=False)
+        if target_sec is None:
+            return await message.reply(
+                "<blockquote><code>Format galat hai. Example: +1:30 | -10m | +1:30:00 | 45:00 | 90m</code></blockquote>"
+            )
+
+        custom_seek_prompts.pop(chat_id, None)
+        status_msg = await message.reply(
+            f"<blockquote><code>Seeking to {format_duration(target_sec)}...</code></blockquote>"
+        )
+        try:
+            await perform_seek(chat_id, target_sec, status_msg)
+        except Exception as e:
+            await status_msg.edit(
+                f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{format_error(e)}</code></blockquote>"
+            )
+
+
 # ================= INLINE BUTTON CONTROLS =================
 @bot.on_callback_query(
-    filters.regex("^vc_(pause|resume|stop|close|seek_back|seek_fwd)$")
+    filters.regex(
+        "^vc_(pause|resume|stop|close|seek_back|seek_fwd|seek_m5|seek_p5|custom_seek|rtmp_setup|restart)$"
+    )
 )
 async def vc_controls_handler(_, query: CallbackQuery):
     chat_id = query.message.chat.id
@@ -983,6 +1379,38 @@ async def vc_controls_handler(_, query: CallbackQuery):
     if action == "close":
         with suppress(Exception):
             await query.message.delete()
+        return
+
+    if action == "restart":
+        await query.answer("Restarting bot...")
+        await restart_bot_flow(
+            chat_id, reply_to=query.message, reason=f"button_by_{actor}"
+        )
+        return
+
+    if action == "rtmp_setup":
+        await query.answer("RTMP setup prompt bheja...")
+        await send_rtmp_prompt(chat_id, reply_to=query.message)
+        return
+
+    if action == "custom_seek":
+        info = active_streams.get(chat_id)
+        if not info:
+            return await query.answer("Koi active stream nahi hai.", show_alert=True)
+        prompt = await query.message.reply_text(
+            "<b>▸ ᴄᴜsᴛᴏᴍ sᴇᴇᴋ</b>\n"
+            "<blockquote>Reply karke time bhejo:\n"
+            "• <code>+1:30</code> = 1 min 30 sec aage\n"
+            "• <code>-10m</code> = 10 min peeche\n"
+            "• <code>+1:30:00</code> = 1 ghanta 30 min aage\n"
+            "• <code>45:00</code> = seedha 45 min par jump\n"
+            "• <code>90m</code> / <code>1h30m</code> = 90 min</blockquote>",
+            reply_markup=ForceReply(
+                selective=True, placeholder="+1:30 or -10m or 45:00"
+            ),
+        )
+        custom_seek_prompts[chat_id] = prompt.id
+        await query.answer("Time bhejo...")
         return
 
     async with chat_locks[chat_id]:
@@ -1014,11 +1442,16 @@ async def vc_controls_handler(_, query: CallbackQuery):
                         reply_markup=build_controls(paused=False),
                     )
 
-            elif action in ("seek_back", "seek_fwd"):
+            elif action in ("seek_back", "seek_fwd", "seek_m5", "seek_p5"):
                 if not info:
                     return await query.answer("Koi active stream nahi hai.", show_alert=True)
-                delta = -30 if action == "seek_back" else 30
-                target_sec = max(0, get_current_position(info) + delta)
+                deltas = {
+                    "seek_back": -30,
+                    "seek_fwd": 30,
+                    "seek_m5": -300,
+                    "seek_p5": 300,
+                }
+                target_sec = max(0, get_current_position(info) + deltas[action])
                 await query.answer(f"Jumping to {format_duration(target_sec)}...")
                 info["recover_count"] = 0
                 await launch_rtmp_stream(chat_id, info, start_sec=target_sec)
@@ -1055,11 +1488,12 @@ async def start_http_server() -> web.AppRunner:
 
 
 async def main():
+    global http_runner
     await bot.start()
     me = await bot.get_me()
     print(f"Bot online: @{me.username} ({me.first_name})")
 
-    runner = await start_http_server()
+    http_runner = await start_http_server()
     print(f"RTMP Movie Bot + Chunk Streamer running on 127.0.0.1:{STREAM_PORT}")
 
     try:
@@ -1067,7 +1501,8 @@ async def main():
     finally:
         for info in list(active_streams.values()):
             await stop_ffmpeg_process(info)
-        await runner.cleanup()
+        if http_runner:
+            await http_runner.cleanup()
         with suppress(Exception):
             await bot.stop()
 
