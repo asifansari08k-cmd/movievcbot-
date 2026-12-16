@@ -11,6 +11,10 @@ try:
 except ImportError:
     pass
 
+# Client banane se pehle ek hi shared event loop set karo (Pyrofork update fix)
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+
 from aiohttp import web
 from pyrogram import Client, enums, filters, idle
 from pyrogram.errors import MessageNotModified
@@ -36,7 +40,6 @@ CACHE_TTL = 1800          # 30 min metadata cache
 MAX_CACHE_ITEMS = 100
 
 # Document MP4 (jisme resolution metadata missing ho) ke liye fallback max quality.
-# Agar VPS me 4 se kam vCPU hon toh VideoQuality.FHD_1080p kar dena.
 MAX_VIDEO_QUALITY = VideoQuality.UHD_4K
 MAX_QUALITY_LABEL = "4K UHD"
 AUDIO_QUALITY = AudioQuality.STUDIO
@@ -49,6 +52,7 @@ bot = Client(
     bot_token=BOT_TOKEN.strip(),
     parse_mode=enums.ParseMode.HTML,
     max_concurrent_transmissions=4,
+    in_memory=True,
 )
 
 assistant = Client(
@@ -117,12 +121,6 @@ def format_duration(seconds: int | None) -> str:
 
 
 def parse_timestamp(raw: str, current_pos: int = 0) -> int | None:
-    """
-    Formats supported:
-    - Exact seconds: 90
-    - MM:SS or HH:MM:SS: 15:30, 01:20:00
-    - Relative jump: +30, -30, +02:00, -1:30
-    """
     raw = raw.strip()
     if not raw:
         return None
@@ -293,7 +291,6 @@ async def stream_handler(request: web.Request):
     if status == 206:
         headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
 
-    # FFmpeg probe ke liye fast HEAD response
     if request.method == "HEAD":
         return web.Response(status=status, headers=headers)
 
@@ -354,6 +351,7 @@ async def stream_handler(request: web.Request):
 # ================= BOT COMMANDS =================
 @bot.on_message(filters.command(["start", "help"], prefixes=["/", "!"], case_sensitive=False))
 async def start_command(_, message: Message):
+    print(f"[CMD] /start in chat {message.chat.id}")
     await message.reply(
         "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ</b>\n"
         "<blockquote>"
@@ -369,6 +367,7 @@ async def start_command(_, message: Message):
 
 @bot.on_message(filters.command("play", prefixes=["/", "!"], case_sensitive=False) & filters.group)
 async def play_command(_, message: Message):
+    print(f"[CMD] /play in chat {message.chat.id}: {message.text}")
     if len(message.command) < 2:
         return await message.reply(
             "<b>▸ ɪɴᴠᴀʟɪᴅ ᴜsᴀɢᴇ</b>\n"
@@ -651,8 +650,15 @@ async def start_http_server() -> web.AppRunner:
 async def main():
     await bot.start()
     await call_py.start()
+
+    me = await bot.get_me()
+    ass_me = await assistant.get_me()
+    print(f"Bot online: @{me.username} ({me.first_name})")
+    print(f"Assistant online: @{ass_me.username or ass_me.first_name}")
+
     runner = await start_http_server()
     print(f"VC Movie Bot + Chunk Streamer running on 127.0.0.1:{STREAM_PORT}")
+
     try:
         await idle()
     finally:
@@ -662,4 +668,7 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        loop.run_until_complete(main())
+    except KeyboardInterrupt:
+        pass
