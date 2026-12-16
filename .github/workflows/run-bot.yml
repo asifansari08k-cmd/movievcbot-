@@ -5,13 +5,10 @@ on:
   push:
     branches: [ main ]
 
-permissions:
-  actions: write
-  contents: read
-
+# Double bot prevention: ek run active ho toh doosra use force-kill nahi karega
 concurrency:
-  group: vc-movie-bot-rtmp
-  cancel-in-progress: true
+  group: vc-movie-bot-live
+  cancel-in-progress: false
 
 jobs:
   run-bot:
@@ -39,8 +36,14 @@ jobs:
 
       - name: Run VC Movie Bot
         env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          RTMP_SERVER_URL: ${{ secrets.RTMP_SERVER_URL }}
+          RTMP_STREAM_KEY: ${{ secrets.RTMP_STREAM_KEY }}
+          OWNER_ID: ${{ secrets.OWNER_ID }}
           GH_PAT: ${{ secrets.GH_PAT }}
-          GITHUB_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
