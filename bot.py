@@ -46,7 +46,7 @@ bot = Client(
     "vc_movie_bot",
     api_id=API_ID,
     api_hash=API_HASH,
-    bot_token=BOT_TOKEN,
+    bot_token=BOT_TOKEN.strip(),
     parse_mode=enums.ParseMode.HTML,
     max_concurrent_transmissions=4,
 )
@@ -55,9 +55,8 @@ assistant = Client(
     "vc_movie_assistant",
     api_id=API_ID,
     api_hash=API_HASH,
-    session_string=STRING_SESSION,
+    session_string=STRING_SESSION.strip(),
     in_memory=True,
-    no_updates=True,
 )
 
 call_py = PyTgCalls(assistant)
@@ -208,7 +207,6 @@ async def get_cached_message(chat_id: int | str, msg_id: int) -> Message | None:
     if cached and (now - cached[1]) < CACHE_TTL:
         return cached[0]
 
-    # Expired ya extra entries clean karo taaki RAM stable rahe
     if len(msg_cache) >= MAX_CACHE_ITEMS:
         expired = [k for k, (_, ts) in msg_cache.items() if (now - ts) >= CACHE_TTL]
         for k in expired:
@@ -643,7 +641,6 @@ async def on_stream_end(_, update: Update):
 async def start_http_server() -> web.AppRunner:
     app = web.Application()
     app.router.add_get("/stream/{chat_id}/{msg_id}", stream_handler)
-    app.router.add_head("/stream/{chat_id}/{msg_id}", stream_handler)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", STREAM_PORT)
