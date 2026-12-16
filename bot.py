@@ -2,7 +2,8 @@ import asyncio
 import html
 import re
 import time
-from collections import defaultdict
+import traceback
+from collections import OrderedDict, defaultdict
 from contextlib import suppress
 
 try:
@@ -11,7 +12,7 @@ try:
 except ImportError:
     pass
 
-# Client banane se pehle ek hi shared event loop set karo (Pyrofork update fix)
+# Client banane se pehle ek hi shared event loop set karo
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
@@ -28,15 +29,17 @@ from pytgcalls import PyTgCalls, filters as fl
 from pytgcalls.types import AudioQuality, MediaStream, Update, VideoQuality
 
 # ================= CONFIG =================
-API_ID = 37314366
-API_HASH = "bd4c934697e7e91942ac911a5a287b46"
-BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
-STRING_SESSION = "BQG2RvEASOIy28i0yono4eN7mB4agk_bkVxV9MIxCKue2XJIF8JW1UlCUqE7PVktNCxVaMEpO6qPddGvCB13l-Zi1CjP_fago76vpKz1KHj5v9sRfzz6yofE0muFVmcvxRg_eOvewedpMjldz_3M84kekqpXI2SvtYFqCIQOXQjaC2oC0_xXerPusxnvIWvyXEak4ZFeLkK3V0EtxGrK75HhhvuVfdHRPeAufcGQAQ3ZybVCMLi7CcHGC4RE1O07WEKRkw4BLbiuR3R_jw8CvEWxfqXQyXd-91PiQZfKqDBAeqQ9gFrHENdwiFmkYhwrRVGXTfn4bJMSN3rcmjq65KW7uTnb8QAAAAH2H_9NAA"
+API_ID = 12345678
+API_HASH = "your_api_hash"
+BOT_TOKEN = "your_bot_token"
+STRING_SESSION = "your_assistant_string_session"
 
 STREAM_PORT = 8080
 CHUNK_SIZE = 1024 * 1024  # 1 MiB Telegram chunk
-BUFFER_CHUNKS = 6         # 6 MiB read-ahead RAM buffer
-CACHE_TTL = 1800          # 30 min metadata cache
+MAX_CACHED_CHUNKS = 24    # ~24 MiB RAM LRU chunk cache
+PREFETCH_AHEAD = 4        # 4 chunks parallel read-ahead
+MAX_PARALLEL_FETCHES = 4  # FloodWait-safe parallel chunk limit
+CACHE_TTL = 1800          # 30 min message cache
 MAX_CACHE_ITEMS = 100
 
 # Document MP4 (jisme resolution metadata missing ho) ke liye fallback max quality.
@@ -51,7 +54,7 @@ bot = Client(
     api_hash=API_HASH,
     bot_token=BOT_TOKEN.strip(),
     parse_mode=enums.ParseMode.HTML,
-    max_concurrent_transmissions=4,
+    max_concurrent_transmissions=MAX_PARALLEL_FETCHES,
     in_memory=True,
 )
 
@@ -65,13 +68,23 @@ assistant = Client(
 
 call_py = PyTgCalls(assistant)
 
-# Runtime state
+# Runtime state & caches
 msg_cache: dict[str, tuple[Message, float]] = {}
 active_streams: dict[int, dict] = {}
 chat_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
+chunk_cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
+inflight_chunks: dict[tuple[str, int], asyncio.Task] = {}
+fetch_semaphore = asyncio.Semaphore(MAX_PARALLEL_FETCHES)
+
 
 # ================= HELPERS =================
+def format_error(exc: Exception) -> str:
+    """Empty exception message par class name return karta hai (ENTITY_BOUNDS_INVALID fix)."""
+    text = str(exc).strip()
+    return html.escape(text if text else exc.__class__.__name__)
+
+
 def parse_tg_link(url: str):
     """Public aur private Telegram channel post links parse karta hai."""
     private = re.search(r"t\.me/c/(\d+)/(\d+)", url)
@@ -221,6 +234,80 @@ async def get_cached_message(chat_id: int | str, msg_id: int) -> Message | None:
     return msg
 
 
+# ================= PARALLEL CHUNK CACHE & WARMUP =================
+async def _download_single_chunk(
+    msg: Message, key: tuple[str, int], chunk_idx: int
+) -> bytes:
+    async with fetch_semaphore:
+        async for data in bot.stream_media(msg, offset=chunk_idx, limit=1):
+            chunk_cache[key] = data
+            chunk_cache.move_to_end(key)
+            while len(chunk_cache) > MAX_CACHED_CHUNKS:
+                chunk_cache.popitem(last=False)
+            return data
+        return b""
+
+
+def _start_chunk_task(msg: Message, file_uid: str, chunk_idx: int) -> asyncio.Task:
+    key = (file_uid, chunk_idx)
+    task = inflight_chunks.get(key)
+    if task is None:
+        task = asyncio.create_task(_download_single_chunk(msg, key, chunk_idx))
+        inflight_chunks[key] = task
+
+        def _cleanup(t: asyncio.Task, k=key):
+            inflight_chunks.pop(k, None)
+            if not t.cancelled():
+                with suppress(Exception):
+                    t.exception()
+
+        task.add_done_callback(_cleanup)
+    return task
+
+
+async def get_chunk(msg: Message, file_uid: str, chunk_idx: int) -> bytes:
+    key = (file_uid, chunk_idx)
+    if key in chunk_cache:
+        chunk_cache.move_to_end(key)
+        return chunk_cache[key]
+
+    task = _start_chunk_task(msg, file_uid, chunk_idx)
+    return await asyncio.shield(task)
+
+
+def schedule_prefetch(
+    msg: Message, file_uid: str, chunk_indices: list[int], max_chunk: int
+):
+    for idx in chunk_indices:
+        if 0 <= idx <= max_chunk:
+            key = (file_uid, idx)
+            if key not in chunk_cache and key not in inflight_chunks:
+                _start_chunk_task(msg, file_uid, idx)
+
+
+async def warmup_media(msg: Message, media):
+    """First + last chunks (MP4 moov atom) ko parallel RAM me preload karta hai."""
+    file_size = media.file_size
+    if not file_size:
+        return
+
+    file_uid = media.file_unique_id
+    last_chunk = (file_size - 1) // CHUNK_SIZE
+    t0 = time.monotonic()
+
+    # Pehle chunk 0 fetch karo taaki Telegram MediaSession cleanly open ho jaye
+    await get_chunk(msg, file_uid, 0)
+
+    # Baaki header + EOF chunks parallel load karo
+    extra = sorted({i for i in (1, last_chunk - 1, last_chunk) if 0 < i <= last_chunk})
+    if extra:
+        await asyncio.gather(*(get_chunk(msg, file_uid, i) for i in extra))
+
+    print(
+        f"[WARMUP] {file_uid}: preloaded {1 + len(extra)} chunks in {time.monotonic() - t0:.2f}s"
+    )
+
+
 async def seek_active_stream(chat_id: int, target_sec: int):
     info = active_streams.get(chat_id)
     if not info:
@@ -262,6 +349,7 @@ async def stream_handler(request: web.Request):
         return web.Response(status=404, text="No playable media")
 
     file_size = media.file_size
+    file_uid = media.file_unique_id
     mime_type = getattr(media, "mime_type", None) or "video/mp4"
 
     range_header = request.headers.get("Range")
@@ -291,6 +379,10 @@ async def stream_handler(request: web.Request):
     if status == 206:
         headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
 
+    print(
+        f"[STREAM] {request.method} /{raw_chat}/{msg_id} Range={range_header or 'full'} -> {status}"
+    )
+
     if request.method == "HEAD":
         return web.Response(status=status, headers=headers)
 
@@ -301,55 +393,44 @@ async def stream_handler(request: web.Request):
     first_cut = start % CHUNK_SIZE
     last_chunk = end // CHUNK_SIZE
     last_cut = (end % CHUNK_SIZE) + 1
-    total_chunks = last_chunk - first_chunk + 1
-
-    queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=BUFFER_CHUNKS)
-
-    async def chunk_producer():
-        try:
-            async for chunk in bot.stream_media(
-                msg, offset=first_chunk, limit=total_chunks
-            ):
-                await queue.put(chunk)
-        except asyncio.CancelledError:
-            return
-        except Exception as exc:
-            print(f"[Stream Producer Error] {exc}")
-        await queue.put(None)
-
-    producer_task = asyncio.create_task(chunk_producer())
+    max_chunk = (file_size - 1) // CHUNK_SIZE
 
     try:
-        current = 0
-        while True:
-            chunk = await queue.get()
-            if chunk is None:
+        for idx in range(first_chunk, last_chunk + 1):
+            ahead = [
+                idx + step
+                for step in range(1, PREFETCH_AHEAD + 1)
+                if idx + step <= last_chunk
+            ]
+            schedule_prefetch(msg, file_uid, ahead, max_chunk)
+
+            chunk = await get_chunk(msg, file_uid, idx)
+            if not chunk:
                 break
 
-            current += 1
-            if total_chunks == 1:
+            if first_chunk == last_chunk:
                 data = chunk[first_cut:last_cut]
-            elif current == 1:
+            elif idx == first_chunk:
                 data = chunk[first_cut:]
-            elif current == total_chunks:
+            elif idx == last_chunk:
                 data = chunk[:last_cut]
             else:
                 data = chunk
 
-            await response.write(data)
+            if data:
+                await response.write(data)
     except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
         pass
-    finally:
-        if not producer_task.done():
-            producer_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await producer_task
+    except Exception as exc:
+        print(f"[STREAM ERROR] {exc.__class__.__name__}: {exc}")
 
     return response
 
 
 # ================= BOT COMMANDS =================
-@bot.on_message(filters.command(["start", "help"], prefixes=["/", "!"], case_sensitive=False))
+@bot.on_message(
+    filters.command(["start", "help"], prefixes=["/", "!"], case_sensitive=False)
+)
 async def start_command(_, message: Message):
     print(f"[CMD] /start in chat {message.chat.id}")
     await message.reply(
@@ -365,7 +446,9 @@ async def start_command(_, message: Message):
     )
 
 
-@bot.on_message(filters.command("play", prefixes=["/", "!"], case_sensitive=False) & filters.group)
+@bot.on_message(
+    filters.command("play", prefixes=["/", "!"], case_sensitive=False) & filters.group
+)
 async def play_command(_, message: Message):
     print(f"[CMD] /play in chat {message.chat.id}: {message.text}")
     if len(message.command) < 2:
@@ -404,15 +487,15 @@ async def play_command(_, message: Message):
                     "<blockquote>Is link par koi playable MP4 / video file nahi mili.</blockquote>"
                 )
         except Exception as e:
+            traceback.print_exc()
             return await status_msg.edit(
                 "<b>▸ ᴀᴄᴄᴇss ᴅᴇɴɪᴇᴅ</b>\n"
                 f"<blockquote>Check karo ki bot channel me <b>Admin</b> hai.\n"
-                f"<code>{html.escape(str(e))}</code></blockquote>"
+                f"<code>{format_error(e)}</code></blockquote>"
             )
 
-        raw_title = (
-            getattr(media, "file_name", None)
-            or (target.caption.splitlines()[0] if target.caption else "Channel Movie")
+        raw_title = getattr(media, "file_name", None) or (
+            target.caption.splitlines()[0] if target.caption else "Channel Movie"
         )
         clean_title = html.escape(raw_title[:55])
         duration_sec = getattr(media, "duration", None)
@@ -431,12 +514,13 @@ async def play_command(_, message: Message):
         await status_msg.edit(
             "<b>▸ ʙᴜꜰꜰᴇʀɪɴɢ sᴛʀᴇᴀᴍ...</b>\n"
             f"<blockquote><code>{clean_title}</code>\n"
-            f"<code>Chunks ready karke VC join kar raha hoon...</code></blockquote>"
+            f"<code>Header chunks preload karke VC join kar raha hoon...</code></blockquote>"
         )
 
         stream_url = f"http://127.0.0.1:{STREAM_PORT}/stream/{ch_id}/{msg_id}"
 
         try:
+            await warmup_media(target, media)
             await call_py.play(
                 message.chat.id,
                 MediaStream(
@@ -446,10 +530,11 @@ async def play_command(_, message: Message):
                 ),
             )
         except Exception as e:
+            traceback.print_exc()
             return await status_msg.edit(
                 "<b>▸ ᴠᴄ ᴘʟᴀʏʙᴀᴄᴋ ᴇʀʀᴏʀ</b>\n"
                 f"<blockquote>Check karo ki Group me VC on hai aur Assistant joined hai.\n"
-                f"<code>{html.escape(str(e))}</code></blockquote>"
+                f"<code>{format_error(e)}</code></blockquote>"
             )
 
         requester = message.from_user.mention if message.from_user else "Admin"
@@ -475,7 +560,9 @@ async def play_command(_, message: Message):
         )
 
 
-@bot.on_message(filters.command("seek", prefixes=["/", "!"], case_sensitive=False) & filters.group)
+@bot.on_message(
+    filters.command("seek", prefixes=["/", "!"], case_sensitive=False) & filters.group
+)
 async def seek_command(_, message: Message):
     chat_id = message.chat.id
     info = active_streams.get(chat_id)
@@ -511,12 +598,15 @@ async def seek_command(_, message: Message):
                 reply_markup=build_controls(paused=False),
             )
         except Exception as e:
+            traceback.print_exc()
             await status_msg.edit(
-                f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(str(e))}</code></blockquote>"
+                f"<b>▸ sᴇᴇᴋ ᴇʀʀᴏʀ</b>\n<blockquote><code>{format_error(e)}</code></blockquote>"
             )
 
 
-@bot.on_message(filters.command("pause", prefixes=["/", "!"], case_sensitive=False) & filters.group)
+@bot.on_message(
+    filters.command("pause", prefixes=["/", "!"], case_sensitive=False) & filters.group
+)
 async def pause_command(_, message: Message):
     chat_id = message.chat.id
     try:
@@ -526,10 +616,12 @@ async def pause_command(_, message: Message):
             info["paused"] = True
         await message.reply("<blockquote><b>❚❚ Stream paused.</b></blockquote>")
     except Exception as e:
-        await message.reply(f"<blockquote><code>{html.escape(str(e))}</code></blockquote>")
+        await message.reply(f"<blockquote><code>{format_error(e)}</code></blockquote>")
 
 
-@bot.on_message(filters.command("resume", prefixes=["/", "!"], case_sensitive=False) & filters.group)
+@bot.on_message(
+    filters.command("resume", prefixes=["/", "!"], case_sensitive=False) & filters.group
+)
 async def resume_command(_, message: Message):
     chat_id = message.chat.id
     try:
@@ -540,10 +632,13 @@ async def resume_command(_, message: Message):
             info["paused"] = False
         await message.reply("<blockquote><b>▷ Stream resumed.</b></blockquote>")
     except Exception as e:
-        await message.reply(f"<blockquote><code>{html.escape(str(e))}</code></blockquote>")
+        await message.reply(f"<blockquote><code>{format_error(e)}</code></blockquote>")
 
 
-@bot.on_message(filters.command(["stop", "end"], prefixes=["/", "!"], case_sensitive=False) & filters.group)
+@bot.on_message(
+    filters.command(["stop", "end"], prefixes=["/", "!"], case_sensitive=False)
+    & filters.group
+)
 async def stop_command(_, message: Message):
     chat_id = message.chat.id
     async with chat_locks[chat_id]:
@@ -555,11 +650,13 @@ async def stop_command(_, message: Message):
                 "<blockquote><code>Playback band kar diya aur VC se leave ho gaya.</code></blockquote>"
             )
         except Exception as e:
-            await message.reply(f"<blockquote><code>{html.escape(str(e))}</code></blockquote>")
+            await message.reply(f"<blockquote><code>{format_error(e)}</code></blockquote>")
 
 
 # ================= INLINE BUTTON CONTROLS =================
-@bot.on_callback_query(filters.regex("^vc_(pause|resume|stop|close|seek_back|seek_fwd)$"))
+@bot.on_callback_query(
+    filters.regex("^vc_(pause|resume|stop|close|seek_back|seek_fwd)$")
+)
 async def vc_controls_handler(_, query: CallbackQuery):
     chat_id = query.message.chat.id
     action = query.data[3:]
@@ -600,7 +697,9 @@ async def vc_controls_handler(_, query: CallbackQuery):
 
             elif action in ("seek_back", "seek_fwd"):
                 if not info:
-                    return await query.answer("Koi active stream nahi hai.", show_alert=True)
+                    return await query.answer(
+                        "Koi active stream nahi hai.", show_alert=True
+                    )
 
                 delta = -30 if action == "seek_back" else 30
                 target_sec = max(0, get_current_position(info) + delta)
@@ -624,7 +723,8 @@ async def vc_controls_handler(_, query: CallbackQuery):
                 await query.answer("Stream stopped")
 
         except Exception as e:
-            await query.answer(f"Error: {str(e)[:120]}", show_alert=True)
+            err = str(e).strip() or e.__class__.__name__
+            await query.answer(f"Error: {err[:120]}", show_alert=True)
 
 
 # ================= AUTO LEAVE ON STREAM END =================
