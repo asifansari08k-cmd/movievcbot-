@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import html
 import json
 import os
@@ -23,6 +24,7 @@ except ImportError:
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
+import aiohttp
 from aiohttp import web
 from pyrogram import Client, enums, filters
 from pyrogram.errors import FloodWait, MessageNotModified
@@ -53,22 +55,23 @@ BACKUP_RTMP_KEY = ""
 # GitHub Actions info (status & boot ping ke liye)
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
 
-# Direct Local SSD + Priority Play/Seek + Paced 0->100% Downloader Tuning
+# Direct Local SSD + Pre-Download + Priority Play/Seek Tuning
 STREAM_PORT = 8080
-CHUNK_SIZE = 1024 * 1024        # 1 MiB Telegram chunk
+CHUNK_SIZE = 1024 * 1024        # 1 MiB chunk
 MAX_RAM_CHUNKS = 48             # 48 MiB hot RAM LRU cache
 MAX_PINNED_CHUNKS = 12          # Header + EOF (moov/Cues) RAM me pinned
 PLAY_AHEAD_CHUNKS = 4           # Live HTTP playback ke aage 4 MB priority cushion
 BG_HOLD_ON_START_SEC = 14.0     # Play/seek start ke dauran BG-DL paused (zero interference)
 BG_PACE_LIVE_SEC = 0.15         # Live stream ke dauran gentle BG-DL (~6 MB/s, zero RTMP choke)
-BG_PACE_PAUSED_SEC = 0.01       # Paused state me full turbo SSD download
-MIN_FREE_DISK_MB = 500          # SSD 500 MB se kam bache toh auto RAM-only backup
+BG_PACE_IDLE_SEC = 0.005        # Idle / Paused state me full turbo SSD download
+MIN_FREE_DISK_MB = 800          # SSD 800 MB se kam bache toh oldest unused movie auto-evict
 DISK_CACHE_DIR = Path("/tmp/vc_disk_cache")
 MAX_PLAY_FETCHES = 4            # High-priority direct play & seek slots
 CHUNK_RETRIES = 5
 CHUNK_TIMEOUT = 15.0            # Per-chunk hard timeout (kabhi latkega nahi)
 STARTUP_GRACE_HTTP_SEC = 28.0   # HTTP startup / seek grace window
 STARTUP_GRACE_LOCAL_SEC = 14.0  # Local SSD file par fast startup watchdog
+EBML_FAST_FAIL_SEC = 8.0        # Corrupt MKV EBML stall par 8s me turant no-re recovery
 STALL_TIMEOUT_SEC = 20.0        # 20s freeze par watchdog auto-heal
 LAG_WARMUP_SEC = 35.0           # Startup ke 35s baad hi real-speed check (no false downgrade)
 LAG_SPEED_THRESHOLD = 0.85      # Real sliding speed < 0.85x lagatar 15s -> auto downgrade
@@ -230,7 +233,7 @@ def guess_media_ext(filename: str | None, mime_type: str | None) -> str:
     return ".mkv"
 
 
-# ================= SINGLE-FILE SPARSE SSD STORE (INSTANT LOCAL SEEK + PERSISTENT CACHE) =================
+# ================= SINGLE-FILE SPARSE SSD STORE (PRE-DOWNLOAD + MULTI-MOVIE LIBRARY) =================
 class ChunkStore:
     def __init__(self, cache_dir: Path):
         self.cache_dir = cache_dir
@@ -244,6 +247,11 @@ class ChunkStore:
         self.play_heads: dict[str, int] = {}
         self.inflight: dict[tuple[str, int], asyncio.Task] = {}
         self.bg_workers: dict[str, asyncio.Task] = {}
+        self.dl_meta: dict[str, dict] = {}         # file_uid -> {started_at, status_msg, slot_id}
+        self.saved_items: dict[str, dict] = {}     # file_uid -> playable item metadata
+        self.uid_to_slot: dict[str, int] = {}
+        self.slot_to_uid: dict[int, str] = {}
+        self._next_slot = 1
         self.play_semaphore = asyncio.Semaphore(MAX_PLAY_FETCHES)
         self.demand_waiters = 0
         self.seek_gen = 0
@@ -261,7 +269,6 @@ class ChunkStore:
         self.seek_gen += 1
 
     def hold_bg(self, seconds: float = BG_HOLD_ON_START_SEC):
-        """Play ya seek start hote waqt BG-DL ko pause rakhta hai taaki 100% speed playback ko mile."""
         self.hold_bg_until = max(self.hold_bg_until, time.monotonic() + seconds)
 
     def release_bg_hold(self):
@@ -269,6 +276,24 @@ class ChunkStore:
 
     def is_bg_held(self) -> bool:
         return time.monotonic() < self.hold_bg_until or self.demand_waiters > 0
+
+    def get_slot_id(self, file_uid: str) -> int:
+        if file_uid not in self.uid_to_slot:
+            slot = self._next_slot
+            self._next_slot += 1
+            self.uid_to_slot[file_uid] = slot
+            self.slot_to_uid[slot] = file_uid
+        return self.uid_to_slot[file_uid]
+
+    def register_saved_item(self, file_uid: str, item: dict) -> int:
+        slot = self.get_slot_id(file_uid)
+        stored = dict(item)
+        stored["saved_at"] = time.monotonic()
+        stored["slot_id"] = slot
+        self.saved_items[file_uid] = stored
+        if item.get("raw_title"):
+            self.file_titles[file_uid] = item["raw_title"]
+        return slot
 
     def register_file(
         self,
@@ -304,19 +329,18 @@ class ChunkStore:
         exp = self.expected_chunk_len(file_uid, idx)
         return exp is None or len(data) == exp
 
-    def _has_enough_disk_sync(self) -> bool:
+    def free_disk_bytes(self) -> int:
         try:
-            free_mb = shutil.disk_usage(self.cache_dir).free / (1024 * 1024)
-            return free_mb >= MIN_FREE_DISK_MB
+            return shutil.disk_usage(self.cache_dir).free
         except Exception:
-            return False
+            return 0
+
+    def _has_enough_disk_sync(self) -> bool:
+        return (self.free_disk_bytes() / (1024 * 1024)) >= MIN_FREE_DISK_MB
 
     def free_disk_gb(self) -> str:
-        try:
-            free_gb = shutil.disk_usage(self.cache_dir).free / (1024 * 1024 * 1024)
-            return f"{free_gb:.1f} GB"
-        except Exception:
-            return "N/A"
+        fb = self.free_disk_bytes()
+        return f"{fb / (1024 * 1024 * 1024):.1f} GB" if fb else "N/A"
 
     def _ensure_sparse_file_sync(self, file_uid: str) -> Path:
         path = self.file_paths.get(file_uid)
@@ -342,7 +366,7 @@ class ChunkStore:
             return False
         self._disk_check_counter += 1
         if self._disk_check_counter % 20 == 0 and not self._has_enough_disk_sync():
-            print("[DISK BACKUP] Low disk space (<500MB) -> switching to RAM-only cache")
+            print("[DISK BACKUP] Low disk space -> switching to RAM-only cache")
             self.disk_enabled = False
             return False
         try:
@@ -387,6 +411,11 @@ class ChunkStore:
         self.file_sizes.pop(file_uid, None)
         self.file_titles.pop(file_uid, None)
         self.play_heads.pop(file_uid, None)
+        self.saved_items.pop(file_uid, None)
+        self.dl_meta.pop(file_uid, None)
+        slot = self.uid_to_slot.pop(file_uid, None)
+        if slot is not None:
+            self.slot_to_uid.pop(slot, None)
         path = self.file_paths.pop(file_uid, None)
         if path:
             with suppress(FileNotFoundError, OSError):
@@ -414,6 +443,12 @@ class ChunkStore:
             or idx in self.disk_indices.get(file_uid, set())
         )
 
+    def is_downloading(self, file_uid: str | None) -> bool:
+        if not file_uid:
+            return False
+        t = self.bg_workers.get(file_uid)
+        return bool(t and not t.done())
+
     def is_fully_cached(self, file_uid: str | None) -> bool:
         if not file_uid:
             return False
@@ -426,7 +461,6 @@ class ChunkStore:
         return bool(path and path.exists())
 
     def get_ready_local_path(self, file_uid: str | None) -> str | None:
-        """100% downloaded hone par direct local SSD file path deta hai -> INSTANT SEEK!"""
         if self.is_fully_cached(file_uid):
             return str(self.file_paths[file_uid])
         return None
@@ -482,8 +516,8 @@ class ChunkStore:
             return "Empty"
         parts = []
         for uid in list(self.file_paths.keys()):
-            c, t, pct = self.download_progress(uid)
-            name = (self.file_titles.get(uid) or uid)[:24]
+            _, _, pct = self.download_progress(uid)
+            name = (self.file_titles.get(uid) or uid)[:22]
             parts.append(f"{name} ({pct:.0f}%)")
         return ", ".join(parts)
 
@@ -506,33 +540,61 @@ class ChunkStore:
             with suppress(asyncio.CancelledError):
                 await task
 
-    async def clear_other_files(self, keep_uid: str | None):
-        """Jab tak doosri nayi movie play na ho, pehli movie SSD par safe rehti hai; nayi par purani clean hoti hai."""
-        active_uids = {s.file_uid for s in active_streams.values() if s.file_uid}
+    async def delete_movie(self, file_uid: str):
+        await self.stop_bg_download(file_uid)
+        await asyncio.to_thread(self._delete_file_sync, file_uid)
+
+    async def ensure_space_for(self, needed_bytes: int, keep_uid: str | None = None):
+        """
+        Smart SSD retention: purani saved movies tab tak SAFE rahengi jab tak SSD me jagah hai.
+        Sirf space kam padne par sabse purani unused movie auto-delete hogi.
+        """
+        min_free = (MIN_FREE_DISK_MB * 1024 * 1024) + max(0, needed_bytes)
+        if self.free_disk_bytes() >= min_free:
+            return
+
+        protected = {s.file_uid for s in active_streams.values() if s.file_uid}
         if keep_uid:
-            active_uids.add(keep_uid)
+            protected.add(keep_uid)
 
-        all_known = set(self.file_paths.keys()) | set(self.disk_indices.keys()) | set(self.bg_workers.keys())
-        for uid in list(all_known):
-            if uid not in active_uids:
-                print(f"[CACHE] Nayi movie play hui -> purani cached movie {uid} SSD se hata raha hoon")
-                await self.stop_bg_download(uid)
-                await asyncio.to_thread(self._delete_file_sync, uid)
+        candidates = []
+        for uid in list(self.file_paths.keys()):
+            if uid not in protected:
+                ts = (self.saved_items.get(uid) or {}).get("saved_at", 0.0)
+                candidates.append((ts, uid))
+        candidates.sort(key=lambda x: x[0])
 
-    async def clear_all_cache(self):
-        for uid in list(self.bg_workers.keys()):
-            await self.stop_bg_download(uid)
-        for uid in list(set(self.file_paths.keys()) | set(self.disk_indices.keys())):
-            await asyncio.to_thread(self._delete_file_sync, uid)
-        self.reset_dir()
+        for _, uid in candidates:
+            if self.free_disk_bytes() >= min_free:
+                break
+            print(f"[CACHE] Space banane ke liye purani saved movie {uid} hata raha hoon")
+            await self.delete_movie(uid)
 
-    # -------- LANE 2: YIELDING PACED 0% -> 100% BACKGROUND DOWNLOADER --------
+    async def clear_all_cache(self, *, skip_active: bool = False):
+        protected = (
+            {s.file_uid for s in active_streams.values() if s.file_uid}
+            if skip_active
+            else set()
+        )
+        all_uids = list(
+            set(self.file_paths.keys())
+            | set(self.disk_indices.keys())
+            | set(self.bg_workers.keys())
+        )
+        for uid in all_uids:
+            if uid not in protected:
+                await self.delete_movie(uid)
+        if not skip_active:
+            self.reset_dir()
+
+    # -------- LANE 2A: TELEGRAM YIELDING 0% -> 100% BACKGROUND DOWNLOADER --------
     def ensure_bg_download(
         self,
         msg: Message,
         file_uid: str,
         max_chunk: int,
         source_ref: tuple[int | str, int] | None = None,
+        on_complete=None,
     ):
         if not self.disk_enabled or self.is_fully_cached(file_uid):
             return
@@ -545,17 +607,18 @@ class ChunkStore:
             active_msg = msg
             try:
                 while self.disk_enabled:
-                    # Play/seek start ya on-demand chunk fetch chal raha ho -> poora rasta chhodo (zero contention!)
                     while self.is_bg_held():
                         await asyncio.sleep(0.25)
 
-                    # Current play_head ke aage se download karo taaki playback SSD se chale, phir 00:00 wrap-around
                     start_from = min(max_chunk, self.play_heads.get(file_uid, 0) + 1)
                     nxt = self._find_next_missing_disk(file_uid, start_from, max_chunk)
                     if nxt is None:
                         print(
-                            f"[BG-DL] {file_uid}: 100% movie SSD par save ho gayi ({max_chunk + 1} MiB) -> Direct Local Seek Ready!"
+                            f"[BG-DL] {file_uid}: 100% movie SSD par save ho gayi ({max_chunk + 1} MiB)!"
                         )
+                        if on_complete:
+                            with suppress(Exception):
+                                await on_complete(file_uid)
                         break
 
                     cur = nxt
@@ -563,7 +626,6 @@ class ChunkStore:
                     ait = gen.__aiter__()
                     try:
                         while cur <= max_chunk and self.disk_enabled:
-                            # Seek ya Play startup aaya -> generator turant close karke connection free karo!
                             if self.is_bg_held():
                                 break
 
@@ -598,8 +660,9 @@ class ChunkStore:
                                 (not s.paused and s.proc is not None)
                                 for s in active_streams.values()
                             )
-                            pace = BG_PACE_LIVE_SEC if streaming_now else BG_PACE_PAUSED_SEC
-                            await asyncio.sleep(pace)
+                            pace = BG_PACE_LIVE_SEC if streaming_now else BG_PACE_IDLE_SEC
+                            if pace > 0:
+                                await asyncio.sleep(pace)
                     except FloodWait as fw:
                         wait_sec = min(int(fw.value) + 1, 15)
                         print(f"[BG-DL] FloodWait {wait_sec}s at chunk {cur}")
@@ -626,6 +689,93 @@ class ChunkStore:
                 pass
 
         self.bg_workers[file_uid] = asyncio.create_task(_bg_loop())
+
+    # -------- LANE 2B: DIRECT HTTP URL 0% -> 100% PRE-DOWNLOADER --------
+    def ensure_http_download(
+        self,
+        url: str,
+        file_uid: str,
+        total_size: int,
+        on_complete=None,
+    ):
+        if not self.disk_enabled or self.is_fully_cached(file_uid) or total_size <= 0:
+            return
+
+        existing = self.bg_workers.get(file_uid)
+        if existing and not existing.done():
+            return
+
+        max_chunk = (total_size - 1) // CHUNK_SIZE
+
+        async def _http_loop():
+            try:
+                timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=30)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    while self.disk_enabled:
+                        while self.is_bg_held():
+                            await asyncio.sleep(0.25)
+
+                        nxt = self._find_next_missing_disk(file_uid, 0, max_chunk)
+                        if nxt is None:
+                            print(
+                                f"[HTTP-DL] {file_uid}: 100% HTTP movie SSD par save ho gayi!"
+                            )
+                            if on_complete:
+                                with suppress(Exception):
+                                    await on_complete(file_uid)
+                            break
+
+                        start_byte = nxt * CHUNK_SIZE
+                        headers = {"Range": f"bytes={start_byte}-"}
+                        cur = nxt
+                        buf = bytearray()
+                        try:
+                            async with session.get(url, headers=headers) as resp:
+                                if resp.status not in (200, 206):
+                                    print(f"[HTTP-DL] HTTP {resp.status} for {file_uid}")
+                                    await asyncio.sleep(3.0)
+                                    continue
+
+                                async for part in resp.content.iter_chunked(256 * 1024):
+                                    if not part:
+                                        continue
+                                    buf.extend(part)
+
+                                    while cur <= max_chunk:
+                                        need = self.expected_chunk_len(file_uid, cur) or CHUNK_SIZE
+                                        if len(buf) < need:
+                                            break
+                                        chunk_bytes = bytes(buf[:need])
+                                        del buf[:need]
+
+                                        wrote = await asyncio.to_thread(
+                                            self._write_disk_sync, file_uid, cur, chunk_bytes
+                                        )
+                                        if wrote:
+                                            self.disk_indices[file_uid].add(cur)
+                                        cur += 1
+
+                                        streaming_now = any(
+                                            (not s.paused and s.proc is not None)
+                                            for s in active_streams.values()
+                                        )
+                                        if streaming_now:
+                                            await asyncio.sleep(BG_PACE_LIVE_SEC)
+                                        if self.is_bg_held():
+                                            break
+                                    if self.is_bg_held():
+                                        break
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            print(
+                                f"[HTTP-DL] Reconnecting at chunk {cur}: {exc.__class__.__name__}"
+                            )
+                            await asyncio.sleep(2.0)
+            except asyncio.CancelledError:
+                pass
+
+        self.bg_workers[file_uid] = asyncio.create_task(_http_loop())
 
     # -------- LANE 1: TOP-PRIORITY DIRECT PLAY & SEEK LANE --------
     async def _download_one(
@@ -829,7 +979,6 @@ class ChunkStore:
         start_sec: int = 0,
         title: str | None = None,
     ):
-        """Index chunks pin + 3 MB pre-roll (BG-DL ko play start hone ke baad chalaya jata hai)."""
         file_size = media.file_size
         if not file_size:
             return
@@ -849,7 +998,6 @@ class ChunkStore:
         async def _do_warmup():
             await self.get_chunk(msg, file_uid, 0, pin=True, source_ref=source_ref)
             pin_set = {i for i in (1, last_chunk - 1, last_chunk) if 0 < i <= last_chunk}
-            # 00:00 se start ho toh 3 MB extra pre-roll -> zero start stutter
             preroll = {i for i in (2, 3, 4) if start_sec == 0 and 0 < i <= last_chunk} - pin_set
             tasks = [
                 self.get_chunk(msg, file_uid, i, pin=True, source_ref=source_ref)
@@ -988,42 +1136,161 @@ def render_progress_bar(pos: int, dur: int | None, length: int = 12) -> str:
     return "━" * filled + "●" + "─" * (length - filled - 1)
 
 
+def render_pct_bar(pct: float, length: int = 12) -> str:
+    ratio = max(0.0, min(1.0, pct / 100.0))
+    filled = int(round(ratio * length))
+    return "█" * filled + "░" * (length - filled)
+
+
+def render_download_card(file_uid: str) -> tuple[str, InlineKeyboardMarkup]:
+    item = store.saved_items.get(file_uid) or {}
+    title = html.escape((item.get("raw_title") or store.file_titles.get(file_uid) or file_uid)[:55])
+    size_str = item.get("size_str") or format_size(store.file_sizes.get(file_uid))
+    cached_mb, total_mb, pct = store.download_progress(file_uid)
+    slot = store.get_slot_id(file_uid)
+    bar = render_pct_bar(pct)
+
+    meta = store.dl_meta.get(file_uid) or {}
+    started_at = meta.get("started_at")
+    speed_str = ""
+    if started_at and cached_mb > 0 and pct < 100.0:
+        elapsed = max(1.0, time.monotonic() - started_at)
+        speed_str = f" • {cached_mb / elapsed:.1f} MB/s"
+
+    if store.is_fully_cached(file_uid):
+        header = "▸ ᴍᴏᴠɪᴇ ʀᴇᴀᴅʏ ᴏɴ ssᴅ (100%)"
+        status_txt = "100% Downloaded • Instant Local Play Ready!"
+        buttons = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("▶ Play Now", callback_data=f"dl_play_{slot}"),
+                    InlineKeyboardButton("📚 Saved List", callback_data="vc_saved"),
+                ],
+                [
+                    InlineKeyboardButton("🗑 Delete", callback_data=f"dl_del_{slot}"),
+                    InlineKeyboardButton("✕ Close", callback_data="vc_close"),
+                ],
+            ]
+        )
+    else:
+        downloading = store.is_downloading(file_uid)
+        header = "▸ ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ ᴛᴏ ssᴅ..." if downloading else "▸ ᴅᴏᴡɴʟᴏᴀᴅ ᴘᴀᴜsᴇᴅ"
+        mode_hint = (
+            "Gentle pace (stream live hai)"
+            if any(not s.paused and s.proc for s in active_streams.values())
+            else "Full Turbo Speed"
+        )
+        status_txt = f"{mode_hint}{speed_str}" if downloading else "Paused / Incomplete"
+        buttons = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("↻ Refresh %", callback_data=f"dl_ref_{slot}"),
+                    InlineKeyboardButton("▶ Play Now", callback_data=f"dl_play_{slot}"),
+                ],
+                [
+                    InlineKeyboardButton("✕ Cancel DL", callback_data=f"dl_can_{slot}"),
+                    InlineKeyboardButton("📚 Saved List", callback_data="vc_saved"),
+                ],
+            ]
+        )
+
+    text = (
+        f"<b>{header}</b>\n"
+        f"<blockquote>"
+        f"<b>◈ Title :</b> <code>{title}</code>\n"
+        f"<b>◈ Progress :</b> <code>{bar} {pct:.1f}%</code>\n"
+        f"<b>◈ Saved :</b> <code>{cached_mb} / {total_mb} MB ({size_str})</code>\n"
+        f"<b>◈ Free SSD :</b> <code>{store.free_disk_gb()}</code>\n"
+        f"<b>◈ Status :</b> <code>{status_txt}</code>"
+        f"</blockquote>\n"
+        f"<i>Baad me /saved se ya same link par /play bhej kar turant chala sakte ho.</i>"
+    )
+    return text, buttons
+
+
+def render_saved_library() -> tuple[str, InlineKeyboardMarkup]:
+    uids = [
+        uid
+        for uid in store.saved_items.keys()
+        if uid in store.file_paths or uid in store.disk_indices
+    ]
+    if not uids:
+        return (
+            "<b>▸ sᴀᴠᴇᴅ ᴍᴏᴠɪᴇs (ssᴅ ʟɪʙʀᴀʀʏ)</b>\n"
+            "<blockquote><code>Abhi SSD par koi movie pre-downloaded nahi hai.\n\n"
+            "Pehle se download karne ke liye bhejo:\n"
+            "/dl https://t.me/channel/123</code></blockquote>",
+            InlineKeyboardMarkup(
+                [[InlineKeyboardButton("✕ Close", callback_data="vc_close")]]
+            ),
+        )
+
+    lines = []
+    btn_rows = []
+    for idx, uid in enumerate(uids, 1):
+        item = store.saved_items[uid]
+        slot = store.get_slot_id(uid)
+        title = html.escape((item.get("raw_title") or uid)[:38])
+        c_mb, t_mb, pct = store.download_progress(uid)
+        if store.is_fully_cached(uid):
+            state = f"✅ 100% ({t_mb} MB)"
+        elif store.is_downloading(uid):
+            state = f"⬇️ {pct:.1f}% ({c_mb}/{t_mb} MB)"
+        else:
+            state = f"⏸ {pct:.1f}% ({c_mb}/{t_mb} MB)"
+
+        lines.append(f"<b>{idx}.</b> <code>{title}</code>\n    └ <code>{state}</code>")
+        btn_rows.append(
+            [
+                InlineKeyboardButton(f"▶ Play #{idx}", callback_data=f"dl_play_{slot}"),
+                InlineKeyboardButton(f"🗑 Del #{idx}", callback_data=f"dl_del_{slot}"),
+            ]
+        )
+
+    btn_rows.append(
+        [
+            InlineKeyboardButton("↻ Refresh List", callback_data="vc_saved"),
+            InlineKeyboardButton("✕ Close", callback_data="vc_close"),
+        ]
+    )
+    text = (
+        "<b>▸ sᴀᴠᴇᴅ ᴍᴏᴠɪᴇs (ssᴅ ʟɪʙʀᴀʀʏ)</b>\n"
+        f"<blockquote>" + "\n".join(lines) + f"\n\n<b>◈ Free SSD :</b> <code>{store.free_disk_gb()}</code></blockquote>"
+    )
+    return text, InlineKeyboardMarkup(btn_rows)
+
+
 def render_help_text() -> str:
     return (
         "<b>▸ ᴄᴏᴍᴍᴀɴᴅ ɢᴜɪᴅᴇ (/help)</b>\n\n"
-        "<b>1. ᴘʟᴀʏʙᴀᴄᴋ &amp; ǫᴜᴇᴜᴇ</b>\n"
+        "<b>1. ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ &amp; ʟɪʙʀᴀʀʏ (ɴᴇᴡ)</b>\n"
         "<blockquote>"
-        "<code>/play &lt;link&gt; [45:00]</code> — Channel link, direct URL ya video reply se turant play/queue karo (live hone ke baad background me 0%→100% single SSD file save hogi)\n"
+        "<code>/dl &lt;link&gt;</code> ya <code>/preload &lt;link&gt;</code> — Play karne se pehle hi movie SSD par download kar lo (video par reply karke bhi chalega)\n"
+        "<code>/saved</code> ya <code>/library</code> — SSD par saved movies dekho aur 1-tap Play karo\n"
+        "<code>/clearcache</code> — SSD par saved sabhi movies delete karo"
+        "</blockquote>\n"
+        "<b>2. ᴘʟᴀʏʙᴀᴄᴋ &amp; ǫᴜᴇᴜᴇ</b>\n"
+        "<blockquote>"
+        "<code>/play &lt;link&gt; [45:00]</code> — Link ya video reply se play/queue karo (pehle se /dl kiya hua ho toh seedha local SSD se instant chalega)\n"
         "<code>/fplay &lt;link&gt; [45:00]</code> — Queue bypass karke turant play karo\n"
         "<code>/queue</code> ya <code>/q</code> — Waiting movies ki list dekho\n"
         "<code>/skip</code> ya <code>/next</code> — Next queued movie chalao\n"
         "<code>/clear</code> — Queue clear karo"
         "</blockquote>\n"
-        "<b>2. ᴘʟᴀʏᴇʀ ᴄᴏɴᴛʀᴏʟs &amp; ɪɴsᴛᴀɴᴛ sᴇᴇᴋ</b>\n"
+        "<b>3. ᴘʟᴀʏᴇʀ ᴄᴏɴᴛʀᴏʟs &amp; ɪɴsᴛᴀɴᴛ sᴇᴇᴋ</b>\n"
         "<blockquote>"
         "<code>/np</code> ya <code>/now</code> — Live progress bar, speed aur SSD % dekho\n"
-        "<code>/seek 45:00</code> — Instant jump (100% hone par direct local SSD file se 0.1s seek)\n"
+        "<code>/seek 45:00</code> — Instant jump (100% SSD par 0.1s seek)\n"
         "<code>/seek +30</code> / <code>/seek -30</code> — 30 second aage ya peeche jao\n"
-        "<code>/pause</code> — Stream pause karo (background download full speed par chalega)\n"
-        "<code>/resume</code> — Paused time se wapas start karo\n"
-        "<code>/stop</code> ya <code>/end</code> — Stream band karo (downloaded movie SSD par safe rahegi jab tak nayi movie na chalao)"
+        "<code>/pause</code> | <code>/resume</code> | <code>/stop</code> — Playback control karo (SSD saved movie safe rahegi)"
         "</blockquote>\n"
-        "<b>3. ǫᴜᴀʟɪᴛʏ, ᴀᴜᴅɪᴏ &amp; sʏɴᴄ</b>\n"
+        "<b>4. ǫᴜᴀʟɪᴛʏ, ᴀᴜᴅɪᴏ, ʀᴛᴍᴘ &amp; sʏsᴛᴇᴍ</b>\n"
         "<blockquote>"
-        "<code>/audio</code> / <code>/audio 2</code> — Dual-audio tracks dekho aur badlo\n"
+        "<code>/audio</code> / <code>/audio 2</code> — Dual-audio tracks badlo\n"
         "<code>/avsync +0.5</code> / <code>-0.5</code> / <code>0</code> — Live audio-video sync adjust karo\n"
-        "<code>/mode auto|smooth|copy</code> — Stream mode switch karo\n"
-        "<code>/quality 1080|720|480</code> — Encode quality cap set karo"
-        "</blockquote>\n"
-        "<b>4. ʀᴛᴍᴘ &amp; sʏsᴛᴇᴍ (ᴏᴡɴᴇʀ)</b>\n"
-        "<blockquote>"
-        "<code>/setrtmp &lt;url&gt; &lt;key&gt;</code> — Primary RTMP set karo\n"
-        "<code>/setbackup &lt;url&gt; &lt;key&gt;</code> — Backup RTMP set karo\n"
-        "<code>/rtmp</code> — Current RTMP config dekho\n"
-        "<code>/status</code> — Uptime, RAM, SSD cached movie aur free space dekho\n"
-        "<code>/clearcache</code> — SSD par saved movie manually delete karo\n"
-        "<code>/restart</code> — Current Action band karo (auto-restart khud naya Action on karega)\n"
-        "<code>/help</code> — Ye poori list dekho"
+        "<code>/mode auto|smooth|copy</code> | <code>/quality 1080|720|480</code>\n"
+        "<code>/setrtmp</code> | <code>/setbackup</code> | <code>/rtmp</code>\n"
+        "<code>/status</code> | <code>/restart</code> | <code>/help</code>"
         "</blockquote>"
     )
 
@@ -1031,7 +1298,10 @@ def render_help_text() -> str:
 def build_start_buttons() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("📖 Help & Commands", callback_data="vc_help")],
+            [
+                InlineKeyboardButton("📚 Saved Movies", callback_data="vc_saved"),
+                InlineKeyboardButton("📖 Help", callback_data="vc_help"),
+            ],
             [
                 InlineKeyboardButton("◈ RTMP Status", callback_data="vc_rtmp_info"),
                 InlineKeyboardButton("◈ System", callback_data="vc_sys_info"),
@@ -1129,6 +1399,29 @@ def render_now_playing(
     )
 
 
+async def fetch_http_head_info(url: str) -> tuple[int, str | None]:
+    """Direct HTTP URL ka file size aur content-type detect karta hai."""
+    timeout = aiohttp.ClientTimeout(total=15)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        with suppress(Exception):
+            async with session.head(url, allow_redirects=True) as resp:
+                if resp.status < 400 and resp.headers.get("Content-Length"):
+                    size = int(resp.headers["Content-Length"])
+                    if size > 0:
+                        return size, resp.headers.get("Content-Type")
+
+        async with session.get(
+            url, headers={"Range": "bytes=0-0"}, allow_redirects=True
+        ) as resp:
+            cr = resp.headers.get("Content-Range", "")
+            m = re.search(r"/(\d+)$", cr)
+            if m:
+                return int(m.group(1)), resp.headers.get("Content-Type")
+            if resp.headers.get("Content-Length"):
+                return int(resp.headers["Content-Length"]), resp.headers.get("Content-Type")
+    return 0, None
+
+
 # ================= CLEAN ACTION STOP (AUTO-RESTART HANDLES NEW RUN) =================
 async def trigger_action_stop(delay: float = 1.2):
     await asyncio.sleep(delay)
@@ -1211,7 +1504,10 @@ def resolve_video_strategy(chat_id: int, info: StreamSession) -> tuple[bool, int
     cap = info.override_height or chat_quality_cap.get(chat_id, 1080)
     high_bitrate = info.v_bitrate > MAX_COPY_BITRATE
 
-    if mode == "copy" and info.can_copy_video:
+    if info.safe_seek_fallback:
+        use_copy = False
+        tag = f"Safe-RT {cap}p"
+    elif mode == "copy" and info.can_copy_video:
         use_copy = True
         tag = "Original Copy (Forced)"
     elif mode == "smooth":
@@ -1233,7 +1529,7 @@ def resolve_video_strategy(chat_id: int, info: StreamSession) -> tuple[bool, int
 def can_restore_original(chat_id: int, info: StreamSession) -> bool:
     if info.restore_attempts >= MAX_RESTORE_ATTEMPTS:
         return False
-    if info.block_copy_restore:
+    if info.block_copy_restore or info.safe_seek_fallback:
         target_h = chat_quality_cap.get(chat_id, 1080)
         return info.override_height is not None and info.override_height < target_h
     return info.override_mode is not None or info.override_height is not None
@@ -1260,19 +1556,23 @@ def build_ffmpeg_cmd(
         "-progress", "pipe:1",
         "-fflags", "+discardcorrupt",
     ]
+    if safe_seek_fallback:
+        cmd += ["-err_detect", "ignore_err"]
+
     if start_sec > 0:
         if not safe_seek_fallback:
             cmd += ["-noaccurate_seek"]
         cmd += ["-ss", str(start_sec)]
 
+    if not safe_seek_fallback:
+        cmd += ["-re"]
+
     cmd += [
-        "-re",
         "-probesize", "8M" if (is_local_file or safe_seek_fallback) else "5M",
         "-analyzeduration", "8000000" if (is_local_file or safe_seek_fallback) else "5000000",
         "-thread_queue_size", "2048",
     ]
 
-    # HTTP flags sirf HTTP URL par (local SSD file par nahi)
     if not is_local_file and media_input.startswith(("http://", "https://")):
         cmd += [
             "-multiple_requests", "1",
@@ -1293,7 +1593,7 @@ def build_ffmpeg_cmd(
     else:
         cmd += ["-map", "1:a:0", "-shortest"]
 
-    if use_video_copy:
+    if use_video_copy and not safe_seek_fallback:
         cmd += ["-c:v", "copy"]
     else:
         if max_height <= 480:
@@ -1306,6 +1606,7 @@ def build_ffmpeg_cmd(
         vf_parts = [f"scale=-2:'min({max_height},trunc(ih/2)*2)'"]
         if safe_seek_fallback:
             vf_parts.append("setpts=PTS-STARTPTS")
+            vf_parts.append("realtime=limit=2")
 
         cmd += [
             "-vf", ",".join(vf_parts),
@@ -1329,6 +1630,8 @@ def build_ffmpeg_cmd(
     elif has_audio and audio_offset < -0.01:
         af_parts.append(f"atrim=start={abs(audio_offset):.3f},asetpts=PTS-STARTPTS")
     af_parts.append("aresample=async=1:min_hard_comp=0.100")
+    if safe_seek_fallback:
+        af_parts.append("arealtime=limit=2")
 
     cmd += [
         "-af", ",".join(af_parts),
@@ -1347,7 +1650,6 @@ def build_ffmpeg_cmd(
 
 
 async def stop_ffmpeg_process(info: StreamSession | None):
-    """Sirf FFmpeg process band karta hai — downloaded movie SSD par safe rehti hai."""
     store.bump_seek_gen()
     if not info:
         return
@@ -1432,9 +1734,8 @@ async def restore_original_quality(chat_id: int, info: StreamSession):
         info.healthy_ticks = 0
         info.slow_ticks = 0
         info.dts_errors = 0
-        info.safe_seek_fallback = False
 
-        if info.block_copy_restore:
+        if info.block_copy_restore or info.safe_seek_fallback:
             info.override_mode = "smooth"
             info.override_height = None
             note = f"Auto-Restored Full Smooth ({info.restore_attempts}/{MAX_RESTORE_ATTEMPTS})"
@@ -1474,13 +1775,39 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
             startup_ebml_stall = (info.first_out_sec is None) and (info.ebml_errors > 0)
 
             if startup_ebml_stall:
+                info.block_copy_restore = True
                 info.override_mode = "smooth"
-                info.override_height = 720 if step <= 2 else 480
                 info.safe_seek_fallback = True
-                resume_at += 5 * step
-                info.fallback_note = f"MKV PTS-Reset {info.override_height}p (#{step})"
+                if step == 1:
+                    info.override_height = 720
+                    info.fallback_note = "MKV Safe-RT 720p (#1)"
+                elif step == 2:
+                    info.override_height = 720
+                    resume_at = max(0, resume_at - 60)
+                    info.fallback_note = "MKV Clean-Seek -60s (#2)"
+                elif step == 3:
+                    info.override_height = 720
+                    resume_at += 120
+                    info.fallback_note = "MKV Skip-Bad +60s (#3)"
+                elif step == 4:
+                    info.override_height = 480
+                    resume_at += 60
+                    info.fallback_note = "MKV Safe-RT 480p (#4)"
+                else:
+                    info.override_height = 480
+                    if has_backup_rtmp() and not info.use_backup_rtmp:
+                        info.use_backup_rtmp = True
+                        info.fallback_note = "Backup RTMP Active"
+                    else:
+                        info.fallback_note = "Final MKV Retry (#5)"
             elif step == 1:
-                info.fallback_note = f"Auto-Heal #{step}"
+                if info.first_out_sec is None:
+                    info.safe_seek_fallback = True
+                    info.override_mode = "smooth"
+                    info.override_height = 720
+                    info.fallback_note = "Safe-RT 720p (#1)"
+                else:
+                    info.fallback_note = f"Auto-Heal #{step}"
             elif step == 2:
                 if info.source_ref:
                     with suppress(Exception):
@@ -1491,20 +1818,20 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
                 info.safe_seek_fallback = True
                 info.override_mode = "smooth"
                 info.override_height = chat_quality_cap.get(chat_id, 1080)
-                info.fallback_note = f"Refreshed + PTS-Reset (#{step})"
+                info.fallback_note = f"Refreshed + Safe-RT (#{step})"
             elif step == 3:
                 info.override_mode = "smooth"
                 info.override_height = 720
                 info.audio_index = 0
                 info.safe_seek_fallback = True
                 resume_at += 3
-                info.fallback_note = f"Safe Smooth 720p (#{step})"
+                info.fallback_note = f"Safe-RT 720p (#{step})"
             elif step == 4:
                 info.override_mode = "smooth"
                 info.override_height = 480
                 info.safe_seek_fallback = True
                 resume_at += 5
-                info.fallback_note = f"Safe Smooth 480p (#{step})"
+                info.fallback_note = f"Safe-RT 480p (#{step})"
             else:
                 if has_backup_rtmp() and not info.use_backup_rtmp:
                     info.use_backup_rtmp = True
@@ -1520,7 +1847,7 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
                 f"({info.fallback_note}) at {resume_at}s"
             )
             await stop_ffmpeg_process(info)
-            await asyncio.sleep(1.2)
+            await asyncio.sleep(1.0)
             if active_streams.get(chat_id) is info:
                 try:
                     await launch_rtmp_stream(chat_id, info, start_sec=resume_at)
@@ -1554,7 +1881,6 @@ async def handle_stream_finished(chat_id: int, finished_info: StreamSession):
         if active_streams.get(chat_id) is not finished_info:
             return
         active_streams.pop(chat_id, None)
-        # Movie khatam hone par SSD file SAFE rahegi jab tak nayi movie na chalao!
 
         if chat_queues[chat_id]:
             next_item = chat_queues[chat_id].popleft()
@@ -1576,7 +1902,7 @@ async def handle_stream_finished(chat_id: int, finished_info: StreamSession):
                 await finished_info.status_msg.edit(
                     "<b>▸ sᴛʀᴇᴀᴍ ꜰɪɴɪsʜᴇᴅ</b>\n"
                     f"<blockquote><code>{finished_info.title}</code>\n"
-                    f"<code>Movie complete • SSD par saved hai (dubara /play par instant chalegi).</code></blockquote>"
+                    f"<code>Movie complete • SSD par saved hai (/saved se dubara 1-tap play karo).</code></blockquote>"
                 )
 
 
@@ -1589,13 +1915,11 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
     info.active_use_copy = use_copy
     info.active_height = max_height
 
-    # Agar movie 100% SSD par hai -> DIRECT LOCAL FILE PATH use karo (0.1s instant seek, zero HTTP!)
     local_path = store.get_ready_local_path(info.file_uid)
     media_input = local_path if local_path else info.stream_url
     is_local = bool(local_path)
     info.is_local_input = is_local
 
-    # Agar abhi 100% download nahi hua -> BG-DL ko pause hold karo jab tak playback live na ho jaye!
     if not is_local:
         store.hold_bg(BG_HOLD_ON_START_SEC)
 
@@ -1612,7 +1936,12 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
         safe_seek_fallback=info.safe_seek_fallback,
     )
 
-    mode_str = "DIRECT COPY" if use_copy else f"SMOOTH {max_height}p"
+    if info.safe_seek_fallback:
+        mode_str = f"SAFE-RT {max_height}p (NO -re)"
+    elif use_copy:
+        mode_str = "DIRECT COPY"
+    else:
+        mode_str = f"SMOOTH {max_height}p"
     src_str = "LOCAL-SSD" if is_local else "HTTP-LIVE"
     srv_tag = "BACKUP" if info.use_backup_rtmp else "PRIMARY"
     print(
@@ -1700,7 +2029,7 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
             while True:
                 if proc.returncode is not None:
                     break
-                await asyncio.sleep(3.0)
+                await asyncio.sleep(2.5)
                 if info.stopping or active_streams.get(chat_id) is not info:
                     return
                 if proc.returncode is not None:
@@ -1708,7 +2037,6 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
 
                 now_t = time.monotonic()
 
-                # Stream live hokar 5s smooth chal jaye -> tabhi background SSD download release/start karo!
                 if (
                     not info.bg_triggered
                     and info.first_out_sec is not None
@@ -1730,12 +2058,28 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                         )
 
                 elapsed_since_progress = now_t - info.last_progress_at
+
+                if (
+                    info.first_out_sec is None
+                    and info.ebml_errors > 0
+                    and not info.safe_seek_fallback
+                    and elapsed_since_progress >= EBML_FAST_FAIL_SEC
+                ):
+                    print(
+                        f"[WATCHDOG] chat={chat_id} MKV EBML stall ({elapsed_since_progress:.1f}s) -> instant NO-RE Safe-RT!"
+                    )
+                    with suppress(ProcessLookupError):
+                        proc.kill()
+                    asyncio.create_task(
+                        recover_stream(chat_id, info, "MKV EBML PTS-Jump")
+                    )
+                    return
+
                 startup_limit = (
                     STARTUP_GRACE_LOCAL_SEC if info.is_local_input else STARTUP_GRACE_HTTP_SEC
                 )
                 limit = startup_limit if info.first_out_sec is None else STALL_TIMEOUT_SEC
 
-                # Check 1: Silent Freeze / Hang Watchdog
                 if elapsed_since_progress > limit:
                     print(
                         f"[WATCHDOG] chat={chat_id} frozen {elapsed_since_progress:.1f}s -> healing!"
@@ -1749,7 +2093,6 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                     )
                     return
 
-                # Check 2: Copy-Mode DTS / Desync Error Watchdog
                 if info.active_use_copy and info.dts_errors >= DTS_ERROR_THRESHOLD:
                     print(
                         f"[WATCHDOG] chat={chat_id} {info.dts_errors} DTS errors -> switching to Smooth"
@@ -1759,7 +2102,6 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                     )
                     return
 
-                # Real sliding-window speed calculation
                 dt = now_t - prev_wall
                 if info.first_out_sec is not None and dt >= 2.5:
                     d_enc = max(0.0, info.encoded_sec - prev_enc)
@@ -1770,7 +2112,6 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                     prev_wall = now_t
                     prev_enc = info.encoded_sec
 
-                # Check 3: Real-Time Speed / Lag Watchdog (after 35s warmup)
                 if info.first_out_sec is not None and (now_t - info.started_at) > LAG_WARMUP_SEC:
                     if info.real_speed < LAG_SPEED_THRESHOLD:
                         info.slow_ticks += 1
@@ -1786,14 +2127,19 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                     else:
                         info.slow_ticks = max(0, info.slow_ticks - 1)
 
-                # Check 4: Auto-Restore back to Original Quality (2 min smooth + SSD ready)
                 if (
                     info.first_out_sec is not None
                     and (now_t - info.started_at) > LAG_WARMUP_SEC
                     and can_restore_original(chat_id, info)
                 ):
+                    total_chunks = (
+                        store.file_total_chunks.get(info.file_uid, 0)
+                        if info.file_uid
+                        else 0
+                    )
                     buf_ok = (
                         info.file_uid is None
+                        or total_chunks == 0
                         or store.is_fully_cached(info.file_uid)
                         or store.buffer_ahead_mb(info.file_uid) >= RESTORE_MIN_BUFFER_MB
                     )
@@ -1840,28 +2186,29 @@ async def prepare_and_play_item(chat_id: int, item: dict, status_msg: Message):
     source_ref = item.get("source_ref")
     tg_msg = item.get("tg_msg")
     tg_media = item.get("tg_media")
-    max_chunk = (
-        ((tg_media.file_size - 1) // CHUNK_SIZE)
-        if (tg_media and tg_media.file_size)
-        else 0
-    )
+    file_size = getattr(tg_media, "file_size", 0) if tg_media else item.get("file_size", 0)
+    max_chunk = ((file_size - 1) // CHUNK_SIZE) if file_size else 0
 
     if old := active_streams.get(chat_id):
         await stop_ffmpeg_process(old)
         active_streams.pop(chat_id, None)
 
-    # Nayi movie aane par hi purani SSD file hatayenge (same movie hui toh SSD par safe rahegi!)
-    await store.clear_other_files(keep_uid=file_uid)
-    store.hold_bg(BG_HOLD_ON_START_SEC)
+    if file_uid:
+        store.register_saved_item(file_uid, item)
+        if not store.is_fully_cached(file_uid):
+            await store.ensure_space_for(file_size, keep_uid=file_uid)
 
     already_local = store.get_ready_local_path(file_uid)
+    if not already_local:
+        store.hold_bg(BG_HOLD_ON_START_SEC)
+
     if tg_msg and tg_media:
         if already_local:
             with suppress(Exception):
                 await status_msg.edit(
                     "<b>▸ ɪɴsᴛᴀɴᴛ ʟᴏᴄᴀʟ ᴘʟᴀʏ...</b>\n"
                     f"<blockquote><code>{html.escape(raw_title[:55])}</code>\n"
-                    f"<code>100% SSD par saved hai — seedha start kar raha hoon!</code></blockquote>"
+                    f"<code>100% SSD par pehle se saved hai — seedha start kar raha hoon!</code></blockquote>"
                 )
         else:
             with suppress(Exception):
@@ -1876,6 +2223,13 @@ async def prepare_and_play_item(chat_id: int, item: dict, status_msg: Message):
                 source_ref=source_ref,
                 start_sec=start_sec,
                 title=raw_title,
+            )
+    elif already_local:
+        with suppress(Exception):
+            await status_msg.edit(
+                "<b>▸ ɪɴsᴛᴀɴᴛ ʟᴏᴄᴀʟ ᴘʟᴀʏ...</b>\n"
+                f"<blockquote><code>{html.escape(raw_title[:55])}</code>\n"
+                f"<code>100% SSD par pehle se saved hai — seedha start kar raha hoon!</code></blockquote>"
             )
 
     probe_target = store.get_ready_local_path(file_uid) or stream_url
@@ -1951,7 +2305,7 @@ async def prepare_and_play_item(chat_id: int, item: dict, status_msg: Message):
     )
 
 
-# ================= LOCAL HTTP CHUNK STREAMER (USED ONLY UNTIL 100% SSD) =================
+# ================= LOCAL HTTP CHUNK STREAMER =================
 async def stream_handler(request: web.Request):
     raw_chat = request.match_info["chat_id"]
     msg_id = int(request.match_info["msg_id"])
@@ -2072,6 +2426,7 @@ async def resolve_play_request(message: Message) -> dict:
             "stream_url": f"http://127.0.0.1:{STREAM_PORT}/stream/{reply.chat.id}/{reply.id}",
             "raw_title": raw_title,
             "size_str": format_size(media.file_size),
+            "file_size": media.file_size or 0,
             "duration_sec": getattr(media, "duration", None),
             "start_sec": start_sec or 0,
             "requester": requester,
@@ -2079,11 +2434,12 @@ async def resolve_play_request(message: Message) -> dict:
             "source_ref": (reply.chat.id, reply.id),
             "tg_msg": reply,
             "tg_media": media,
+            "is_http": False,
         }
 
     if not args:
         raise ValueError(
-            "Link bhejo ya kisi video par reply karke /play likho:\n/play https://t.me/channel/123 [45:00]"
+            "Link bhejo ya kisi video par reply karo:\n/play https://t.me/channel/123 [45:00]"
         )
 
     link = args[0].strip()
@@ -2105,6 +2461,7 @@ async def resolve_play_request(message: Message) -> dict:
             "stream_url": f"http://127.0.0.1:{STREAM_PORT}/stream/{ch_id}/{msg_id}",
             "raw_title": raw_title,
             "size_str": format_size(media.file_size),
+            "file_size": media.file_size or 0,
             "duration_sec": getattr(media, "duration", None),
             "start_sec": start_sec,
             "requester": requester,
@@ -2112,22 +2469,26 @@ async def resolve_play_request(message: Message) -> dict:
             "source_ref": (ch_id, msg_id),
             "tg_msg": target,
             "tg_media": media,
+            "is_http": False,
         }
 
     if link.startswith(("http://", "https://")):
         stream_url = normalize_direct_url(link)
         raw_title = stream_url.split("/")[-1].split("?")[0] or "Direct Video"
+        http_uid = "http_" + hashlib.md5(stream_url.encode("utf-8")).hexdigest()[:14]
         return {
             "stream_url": stream_url,
             "raw_title": raw_title,
             "size_str": "Direct Stream",
+            "file_size": 0,
             "duration_sec": None,
             "start_sec": start_sec,
             "requester": requester,
-            "file_uid": None,
+            "file_uid": http_uid,
             "source_ref": None,
             "tg_msg": None,
             "tg_media": None,
+            "is_http": True,
         }
 
     raise ValueError("Sahi Telegram channel link, direct HTTP URL, ya video reply do.")
@@ -2139,11 +2500,12 @@ async def resolve_play_request(message: Message) -> dict:
 )
 async def start_command(_, message: Message):
     await message.reply(
-        "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ (ᴅɪʀᴇᴄᴛ ssᴅ ʀᴛᴍᴘ)</b>\n"
+        "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ (ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ + ᴅɪʀᴇᴄᴛ ssᴅ)</b>\n"
         "<blockquote>"
+        "<b>◈ Pre-Download :</b> <code>/dl &lt;link&gt;</code> (play se pehle SSD par save karo)\n"
+        "<b>◈ Saved Movies :</b> <code>/saved</code> (1-tap Play from SSD)\n"
         "<b>◈ Quick Play :</b> <code>/play &lt;link&gt; [45:00]</code> ya video reply\n"
-        "<b>◈ Full Guide :</b> <code>/help</code> (sabhi commands aur unka use)\n"
-        "<b>◈ Engine :</b> <code>Priority Live Play + Single-File SSD Cache (Instant Seek)</code>"
+        "<b>◈ Full Guide :</b> <code>/help</code>"
         "</blockquote>\n"
         "<i>/play chalane ke baad Telegram me <b>Stream With... -> Start Streaming</b> tap karo.</i>",
         reply_markup=build_start_buttons(),
@@ -2163,12 +2525,130 @@ async def help_command(_, message: Message):
 
 
 @bot.on_message(
+    filters.command(["dl", "download", "preload"], prefixes=["/", "!"], case_sensitive=False)
+)
+async def preload_command(_, message: Message):
+    status_msg = await message.reply(
+        "<b>▸ ᴘʀᴇᴘᴀʀɪɴɢ ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ...</b>\n"
+        "<blockquote><code>Movie details check kar raha hoon...</code></blockquote>"
+    )
+
+    try:
+        item = await resolve_play_request(message)
+    except Exception as e:
+        return await status_msg.edit(
+            "<b>▸ ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ</b>\n"
+            f"<blockquote><code>{format_error(e)}</code>\n\n"
+            f"Usage: <code>/dl https://t.me/channel/123</code> ya video par reply karke <code>/dl</code></blockquote>"
+        )
+
+    file_uid = item["file_uid"]
+    tg_msg = item.get("tg_msg")
+    tg_media = item.get("tg_media")
+
+    # Already 100% cached -> instant ready card!
+    if store.is_fully_cached(file_uid):
+        store.register_saved_item(file_uid, item)
+        text, kb = render_download_card(file_uid)
+        return await status_msg.edit(text, reply_markup=kb)
+
+    # Already downloading -> show live card
+    if store.is_downloading(file_uid):
+        store.register_saved_item(file_uid, item)
+        store.dl_meta[file_uid] = {
+            "started_at": (store.dl_meta.get(file_uid) or {}).get(
+                "started_at", time.monotonic()
+            ),
+            "status_msg": status_msg,
+        }
+        text, kb = render_download_card(file_uid)
+        return await status_msg.edit(text, reply_markup=kb)
+
+    async def _on_dl_complete(done_uid: str):
+        meta = store.dl_meta.get(done_uid) or {}
+        s_msg = meta.get("status_msg")
+        if s_msg:
+            text, kb = render_download_card(done_uid)
+            with suppress(MessageNotModified, Exception):
+                await s_msg.edit(text, reply_markup=kb)
+
+    if tg_msg and tg_media:
+        file_size = tg_media.file_size
+        if not file_size:
+            return await status_msg.edit(
+                "<blockquote><code>Is file ka size detect nahi hua.</code></blockquote>"
+            )
+        ext = guess_media_ext(
+            getattr(tg_media, "file_name", None), getattr(tg_media, "mime_type", None)
+        )
+        await store.ensure_space_for(file_size, keep_uid=file_uid)
+        store.register_file(file_uid, file_size, ext=ext, title=item["raw_title"])
+        store.register_saved_item(file_uid, item)
+        store.dl_meta[file_uid] = {
+            "started_at": time.monotonic(),
+            "status_msg": status_msg,
+        }
+
+        if not active_streams:
+            store.release_bg_hold()
+
+        last_chunk = (file_size - 1) // CHUNK_SIZE
+        store.ensure_bg_download(
+            tg_msg,
+            file_uid,
+            last_chunk,
+            source_ref=item["source_ref"],
+            on_complete=_on_dl_complete,
+        )
+    else:
+        # Direct HTTP URL Pre-Download
+        size, ctype = await fetch_http_head_info(item["stream_url"])
+        if size <= 0:
+            return await status_msg.edit(
+                "<b>▸ ʜᴛᴛᴘ ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ</b>\n"
+                "<blockquote><code>Is direct link ka file size nahi mila. Isse seedha /play se chalao.</code></blockquote>"
+            )
+        item["file_size"] = size
+        item["size_str"] = format_size(size)
+        ext = guess_media_ext(item["raw_title"], ctype)
+        await store.ensure_space_for(size, keep_uid=file_uid)
+        store.register_file(file_uid, size, ext=ext, title=item["raw_title"])
+        store.register_saved_item(file_uid, item)
+        store.dl_meta[file_uid] = {
+            "started_at": time.monotonic(),
+            "status_msg": status_msg,
+        }
+
+        if not active_streams:
+            store.release_bg_hold()
+
+        store.ensure_http_download(
+            item["stream_url"],
+            file_uid,
+            size,
+            on_complete=_on_dl_complete,
+        )
+
+    text, kb = render_download_card(file_uid)
+    await status_msg.edit(text, reply_markup=kb)
+
+
+@bot.on_message(
+    filters.command(["saved", "library", "downloads"], prefixes=["/", "!"], case_sensitive=False)
+)
+async def saved_command(_, message: Message):
+    text, kb = render_saved_library()
+    await message.reply(text, reply_markup=kb)
+
+
+@bot.on_message(
     filters.command("status", prefixes=["/", "!"], case_sensitive=False)
 )
 async def status_command(_, message: Message):
     uptime = format_duration(int(time.monotonic() - BOOT_TIME))
     total_queued = sum(len(q) for q in chat_queues.values())
     disk_state = "Active" if store.disk_enabled else "RAM-Only Fallback"
+    active_dls = sum(1 for t in store.bg_workers.values() if not t.done())
 
     await message.reply(
         "<b>▸ sʏsᴛᴇᴍ sᴛᴀᴛᴜs</b>\n"
@@ -2177,6 +2657,7 @@ async def status_command(_, message: Message):
         f"<b>◈ RAM Used :</b> <code>{get_process_ram_mb()}</code>\n"
         f"<b>◈ SSD Saved :</b> <code>{html.escape(store.cached_movies_summary())}</code>\n"
         f"<b>◈ SSD Space :</b> <code>{store.total_disk_mb()} MiB used ({disk_state} • Free: {store.free_disk_gb()})</code>\n"
+        f"<b>◈ Active DLs :</b> <code>{active_dls}</code>\n"
         f"<b>◈ Backup RTMP :</b> <code>{'Configured' if has_backup_rtmp() else 'Not Set'}</code>\n"
         f"<b>◈ Active Streams :</b> <code>{len(active_streams)}</code>\n"
         f"<b>◈ Queued Movies :</b> <code>{total_queued}</code>\n"
@@ -2193,14 +2674,13 @@ async def clearcache_command(_, message: Message):
         return await message.reply(
             "<blockquote><code>Sirf Bot Owner /clearcache use kar sakta hai.</code></blockquote>"
         )
-    if active_streams:
-        return await message.reply(
-            "<blockquote><code>Pehle /stop karo, phir /clearcache chalao.</code></blockquote>"
-        )
-    await store.clear_all_cache()
-    await message.reply(
-        "<blockquote><code>SSD par saved sabhi movies delete kar di gayi hain.</code></blockquote>"
+    await store.clear_all_cache(skip_active=bool(active_streams))
+    note = (
+        "Chalti hui movie chhod kar baaki sabhi saved movies SSD se delete kar di gayi hain."
+        if active_streams
+        else "SSD par saved sabhi movies delete kar di gayi hain."
     )
+    await message.reply(f"<blockquote><code>{note}</code></blockquote>")
 
 
 @bot.on_message(
@@ -2326,6 +2806,7 @@ async def mode_command(_, message: Message):
             pos = info.current_position()
             info.override_mode = None
             info.override_height = None
+            info.safe_seek_fallback = False
             info.block_copy_restore = False
             info.restore_attempts = 0
             info.fallback_note = ""
@@ -2655,7 +3136,6 @@ async def pause_command(_, message: Message):
         info.paused_pos = info.current_position()
         info.paused = True
         await stop_ffmpeg_process(info)
-        # Pause ke dauran BG-DL ko full turbo speed par release karo
         store.release_bg_hold()
         if info.file_uid and info.tg_msg and info.max_chunk > 0:
             store.ensure_bg_download(
@@ -2699,18 +3179,80 @@ async def stop_command(_, message: Message):
         info = active_streams.pop(chat_id, None)
         chat_queues[chat_id].clear()
         await stop_ffmpeg_process(info)
-        # Downloaded movie SSD par SAFE rahegi jab tak doosri movie play na karo!
         store.release_bg_hold()
         await message.reply(
             "<b>▸ sᴛʀᴇᴀᴍ ᴇɴᴅᴇᴅ</b>\n"
-            "<blockquote><code>RTMP broadcast band ho gaya. Downloaded movie SSD par safe hai (jab tak nayi movie na chalao).</code></blockquote>"
+            "<blockquote><code>RTMP broadcast band ho gaya. Saved movies SSD par safe hain (/saved se dekho).</code></blockquote>"
         )
+
+
+# ================= PRE-DOWNLOAD & LIBRARY INLINE CALLBACKS =================
+@bot.on_callback_query(filters.regex(r"^dl_(ref|play|can|del)_(\d+)$"))
+async def dl_controls_handler(_, query: CallbackQuery):
+    action = query.matches[0].group(1)
+    slot = int(query.matches[0].group(2))
+    chat_id = query.message.chat.id
+    uid = store.slot_to_uid.get(slot)
+
+    if not uid or uid not in store.saved_items:
+        return await query.answer("Ye movie ab SSD cache me nahi hai.", show_alert=True)
+
+    if action == "ref":
+        text, kb = render_download_card(uid)
+        with suppress(MessageNotModified):
+            await query.message.edit_text(text, reply_markup=kb)
+        return await query.answer("Download progress updated")
+
+    if action in ("can", "del"):
+        if any(s.file_uid == uid for s in active_streams.values()):
+            return await query.answer(
+                "Ye movie abhi play ho rahi hai. Pehle /stop karo.", show_alert=True
+            )
+        await store.delete_movie(uid)
+        await query.answer("Removed from SSD")
+        if action == "can":
+            with suppress(MessageNotModified):
+                await query.message.edit_text(
+                    "<b>▸ ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴀɴᴄᴇʟʟᴇᴅ</b>\n"
+                    "<blockquote><code>Download rok kar SSD se hata diya gaya hai.</code></blockquote>"
+                )
+        else:
+            text, kb = render_saved_library()
+            with suppress(MessageNotModified):
+                await query.message.edit_text(text, reply_markup=kb)
+        return
+
+    if action == "play":
+        try:
+            get_rtmp_target(chat_id)
+        except ValueError as e:
+            return await query.answer(str(e)[:120], show_alert=True)
+
+        await query.answer("Starting movie from SSD...")
+        item = dict(store.saved_items[uid])
+        item["start_sec"] = 0
+        item["requester"] = query.from_user.mention if query.from_user else "Admin"
+
+        async with chat_locks[chat_id]:
+            status_msg = await bot.send_message(
+                chat_id,
+                "<b>▸ sᴛᴀʀᴛɪɴɢ ꜰʀᴏᴍ ssᴅ...</b>\n"
+                f"<blockquote><code>{html.escape(item['raw_title'][:55])}</code></blockquote>",
+            )
+            try:
+                await prepare_and_play_item(chat_id, item, status_msg)
+            except Exception as e:
+                traceback.print_exc()
+                await status_msg.edit(
+                    "<b>▸ ʀᴛᴍᴘ ᴇʀʀᴏʀ</b>\n"
+                    f"<blockquote><code>{format_error(e)}</code></blockquote>"
+                )
 
 
 # ================= INLINE BUTTON CONTROLS =================
 @bot.on_callback_query(
     filters.regex(
-        "^vc_(pause|resume|stop|close|seek_back|seek_fwd|restart|rtmp_info|sys_info|sync|skip|help)$"
+        "^vc_(pause|resume|stop|close|seek_back|seek_fwd|restart|rtmp_info|sys_info|sync|skip|help|saved)$"
     )
 )
 async def vc_controls_handler(_, query: CallbackQuery):
@@ -2733,6 +3275,12 @@ async def vc_controls_handler(_, query: CallbackQuery):
                 ),
             )
         return
+
+    if action == "saved":
+        text, kb = render_saved_library()
+        with suppress(MessageNotModified):
+            await query.message.edit_text(text, reply_markup=kb)
+        return await query.answer("SSD Library refreshed")
 
     if action == "rtmp_info":
         server, key = get_rtmp_pair(chat_id)
@@ -2857,9 +3405,9 @@ async def vc_controls_handler(_, query: CallbackQuery):
                 with suppress(MessageNotModified):
                     await query.message.edit_text(
                         "<b>▸ sᴛʀᴇᴀᴍ sᴛᴏᴘᴘᴇᴅ</b>\n"
-                        f"<blockquote><code>Stopped by {actor} • Movie SSD par safe hai.</code></blockquote>"
+                        f"<blockquote><code>Stopped by {actor} • Saved movies SSD par safe hain (/saved).</code></blockquote>"
                     )
-                await query.answer("Stream stopped (SSD cache kept)")
+                await query.answer("Stream stopped (SSD library kept)")
 
         except Exception as e:
             err = str(e).strip() or e.__class__.__name__
@@ -2879,11 +3427,12 @@ async def start_http_server() -> web.AppRunner:
 
 async def register_bot_commands():
     commands = [
-        BotCommand("help", "Sabhi commands aur unka exact use dekhein"),
+        BotCommand("dl", "Play se pehle hi movie SSD par pre-download karein"),
+        BotCommand("saved", "SSD par saved movies dekhein aur 1-tap play karein"),
         BotCommand("play", "Play/queue karein: /play <link> [45:00] ya video reply"),
         BotCommand("fplay", "Queue bypass karke turant play karein"),
         BotCommand("np", "Live progress bar, speed aur SSD % dekhein"),
-        BotCommand("seek", "Instant jump (100% hone par direct local SSD seek)"),
+        BotCommand("seek", "Instant jump (100% SSD par direct local seek)"),
         BotCommand("audio", "Dual-audio movie ka track badlein"),
         BotCommand("avsync", "Audio-video sync offset (+0.5 / -0.5 / 0)"),
         BotCommand("mode", "auto | smooth | copy stream mode"),
@@ -2893,13 +3442,14 @@ async def register_bot_commands():
         BotCommand("clear", "Queue clear karein"),
         BotCommand("pause", "Stream pause karein (SSD download turbo ON)"),
         BotCommand("resume", "Paused stream wapas chalayein"),
-        BotCommand("stop", "Stream band karein (SSD movie safe rahegi)"),
-        BotCommand("clearcache", "SSD par saved movie manually delete karein"),
+        BotCommand("stop", "Stream band karein (SSD saved movies safe rahengi)"),
+        BotCommand("clearcache", "SSD par saved sabhi movies delete karein"),
         BotCommand("setrtmp", "Primary RTMP Server URL aur Stream Key set karein"),
         BotCommand("setbackup", "Backup RTMP Server URL aur Stream Key set karein"),
         BotCommand("rtmp", "Primary + Backup RTMP config dekhein"),
-        BotCommand("status", "Bot uptime, RAM aur SSD cached movie dekhein"),
+        BotCommand("status", "Bot uptime, RAM aur SSD saved movies dekhein"),
         BotCommand("restart", "Current Action band karein (auto-restart khud naya bot chalayega)"),
+        BotCommand("help", "Sabhi commands aur unka exact use dekhein"),
     ]
     with suppress(Exception):
         await bot.set_bot_commands(commands)
@@ -2911,11 +3461,11 @@ async def notify_owner_boot(me):
     with suppress(Exception):
         await bot.send_message(
             OWNER_ID,
-            "<b>▸ ʙᴏᴛ ᴏɴʟɪɴᴇ (ᴅɪʀᴇᴄᴛ ssᴅ ʀᴇᴀᴅʏ)</b>\n"
+            "<b>▸ ʙᴏᴛ ᴏɴʟɪɴᴇ (ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ + ᴅɪʀᴇᴄᴛ ssᴅ)</b>\n"
             f"<blockquote>"
             f"<b>◈ Bot :</b> <code>@{me.username}</code>\n"
             f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>\n"
-            f"<b>◈ Engine :</b> <code>Priority Live Play + Persistent Single-File SSD</code>"
+            f"<b>◈ Engine :</b> <code>/dl Pre-Download • /saved Library • No-Freeze MKV</code>"
             f"</blockquote>",
         )
 
@@ -2935,7 +3485,7 @@ async def main():
     runner = await start_http_server()
     print(
         f"Direct-SSD RTMP Bot running on 127.0.0.1:{STREAM_PORT} "
-        f"(Priority Play/Seek + Single-File SSD Cache)"
+        f"(/dl Pre-Download + /saved Library + No-Freeze MKV Guard)"
     )
     await notify_owner_boot(me)
 
@@ -2945,7 +3495,7 @@ async def main():
         print("Shutting down cleanly...")
         for info in list(active_streams.values()):
             await stop_ffmpeg_process(info)
-        await store.clear_all_cache()
+        await store.clear_all_cache(skip_active=False)
         await runner.cleanup()
         with suppress(Exception):
             await bot.stop()
