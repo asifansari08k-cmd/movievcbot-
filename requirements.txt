@@ -1,5 +1,4 @@
 pyrofork
 tgcrypto
-py-tgcalls>=2.0.6
 aiohttp
 uvloop; sys_platform != 'win32'
