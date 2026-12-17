@@ -523,13 +523,15 @@ def build_ffmpeg_cmd(
         "ffmpeg",
         "-hide_banner",
         "-loglevel", "warning",
-        "-re",
-        "-fflags", "+genpts",
     ]
     if start_sec > 0:
+        if can_copy_video:
+            # Copy mode me audio aur video same keyframe par lock honge (no seek desync)
+            cmd += ["-noaccurate_seek"]
         cmd += ["-ss", str(start_sec)]
 
     cmd += [
+        "-re",
         "-thread_queue_size", "1024",
         "-reconnect", "1",
         "-reconnect_streamed", "1",
@@ -554,6 +556,7 @@ def build_ffmpeg_cmd(
 
         cmd += [
             "-vf", f"scale=-2:'min({max_height},trunc(ih/2)*2)'",
+            "-fps_mode", "cfr",
             "-c:v", "libx264",
             "-preset", "ultrafast",
             "-tune", "zerolatency",
@@ -567,6 +570,7 @@ def build_ffmpeg_cmd(
 
     if has_audio:
         cmd += [
+            "-af", "aresample=async=1:min_hard_comp=0.100",
             "-c:a", "aac",
             "-b:a", "160k",
             "-ar", "48000",
@@ -574,6 +578,7 @@ def build_ffmpeg_cmd(
         ]
 
     cmd += [
+        "-avoid_negative_ts", "make_zero",
         "-max_muxing_queue_size", "2048",
         "-flvflags", "no_duration_filesize",
         "-rtmp_live", "live",
@@ -1145,7 +1150,6 @@ async def play_command(_, message: Message):
         )
 
     async with chat_locks[chat_id]:
-        # Agar movie pehle se chal rahi hai aur /fplay nahi hai -> Queue me add karo
         if not force and chat_id in active_streams:
             if len(chat_queues[chat_id]) >= MAX_QUEUE_SIZE:
                 return await status_msg.edit(
