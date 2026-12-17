@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://example.com/$1"
+      "destination": "https://barely-rolled-why-population.trycloudflare.com/$1"
     }
   ]
 }
