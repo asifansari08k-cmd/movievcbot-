@@ -55,7 +55,7 @@ BACKUP_RTMP_KEY = ""
 # GitHub Actions info (status & boot ping ke liye)
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
 
-# Direct Local SSD + Pre-Download + Priority Play/Seek Tuning
+# Direct Local SSD + Fast Seek + Locked A/V Sync Tuning
 STREAM_PORT = 8080
 CHUNK_SIZE = 1024 * 1024        # 1 MiB chunk
 MAX_RAM_CHUNKS = 48             # 48 MiB hot RAM LRU cache
@@ -68,16 +68,16 @@ MIN_FREE_DISK_MB = 800          # SSD 800 MB se kam bache toh oldest unused movi
 DISK_CACHE_DIR = Path("/tmp/vc_disk_cache")
 MAX_PLAY_FETCHES = 4            # High-priority direct play & seek slots
 CHUNK_RETRIES = 5
-CHUNK_TIMEOUT = 15.0            # Per-chunk hard timeout (kabhi latkega nahi)
+CHUNK_TIMEOUT = 15.0            # Per-chunk hard timeout
 STARTUP_GRACE_HTTP_SEC = 28.0   # HTTP startup / seek grace window
 STARTUP_GRACE_LOCAL_SEC = 14.0  # Local SSD file par fast startup watchdog
 EBML_FAST_FAIL_SEC = 8.0        # Corrupt MKV EBML stall par 8s me turant no-re recovery
 STALL_TIMEOUT_SEC = 20.0        # 20s freeze par watchdog auto-heal
 LAG_WARMUP_SEC = 35.0           # Startup ke 35s baad hi real-speed check (no false downgrade)
-LAG_SPEED_THRESHOLD = 0.85      # Real sliding speed < 0.85x lagatar 15s -> auto downgrade
-LAG_TRIGGER_TICKS = 5           # 5 x 3s = 15s continuous real lag
-RESTORE_SPEED_MIN = 0.96        # Real speed >= 0.96x lagatar 2 min -> auto restore original
-RESTORE_HEALTHY_TICKS = 40      # 40 x 3s = 120s (2 min) continuous healthy run
+LAG_SPEED_THRESHOLD = 0.84      # Real sliding speed < 0.84x lagatar ~18s -> auto downgrade
+LAG_TRIGGER_TICKS = 7           # 7 x 2.5s = ~18s continuous real lag
+RESTORE_SPEED_MIN = 0.96        # Real speed >= 0.96x lagatar 2 min -> auto restore quality
+RESTORE_HEALTHY_TICKS = 48      # 48 x 2.5s = 120s (2 min) continuous healthy run
 RESTORE_MIN_BUFFER_MB = 25      # Restore se pehle kam se kam 25 MB ahead ready ho
 MAX_RESTORE_ATTEMPTS = 2        # Anti-flicker limit per movie
 DTS_ERROR_THRESHOLD = 10        # Repeated DTS errors -> auto copy->smooth switch
@@ -139,6 +139,7 @@ class StreamSession:
     block_copy_restore: bool = False
     dts_errors: int = 0
     ebml_errors: int = 0
+    corrupt_errors: int = 0
     override_mode: str | None = None
     override_height: int | None = None
     use_backup_rtmp: bool = False
@@ -233,22 +234,24 @@ def guess_media_ext(filename: str | None, mime_type: str | None) -> str:
     return ".mkv"
 
 
-# ================= SINGLE-FILE SPARSE SSD STORE (PRE-DOWNLOAD + MULTI-MOVIE LIBRARY) =================
+# ================= SINGLE-FILE SSD STORE + AUTO LOSSLESS INDEX REBUILD =================
 class ChunkStore:
     def __init__(self, cache_dir: Path):
         self.cache_dir = cache_dir
         self.pinned: OrderedDict[tuple[str, int], bytes] = OrderedDict()
         self.ram: OrderedDict[tuple[str, int], bytes] = OrderedDict()
         self.disk_indices: dict[str, set[int]] = defaultdict(set)
-        self.file_paths: dict[str, Path] = {}
+        self.file_paths: dict[str, Path] = {}       # raw downloaded sparse file
+        self.ready_paths: dict[str, Path] = {}      # clean repaired .ready.mkv (instant seek)
+        self.repairing_uids: set[str] = set()
         self.file_total_chunks: dict[str, int] = {}
         self.file_sizes: dict[str, int] = {}
         self.file_titles: dict[str, str] = {}
         self.play_heads: dict[str, int] = {}
         self.inflight: dict[tuple[str, int], asyncio.Task] = {}
         self.bg_workers: dict[str, asyncio.Task] = {}
-        self.dl_meta: dict[str, dict] = {}         # file_uid -> {started_at, status_msg, slot_id}
-        self.saved_items: dict[str, dict] = {}     # file_uid -> playable item metadata
+        self.dl_meta: dict[str, dict] = {}
+        self.saved_items: dict[str, dict] = {}
         self.uid_to_slot: dict[str, int] = {}
         self.slot_to_uid: dict[int, str] = {}
         self._next_slot = 1
@@ -307,7 +310,7 @@ class ChunkStore:
             self.file_total_chunks[file_uid] = ((file_size - 1) // CHUNK_SIZE) + 1
         if file_uid not in self.file_paths:
             safe = re.sub(r"[^a-zA-Z0-9_-]", "_", file_uid)
-            self.file_paths[file_uid] = self.cache_dir / f"{safe}{ext}"
+            self.file_paths[file_uid] = self.cache_dir / f"{safe}.raw{ext}"
         if title:
             self.file_titles[file_uid] = title
 
@@ -346,7 +349,7 @@ class ChunkStore:
         path = self.file_paths.get(file_uid)
         if path is None:
             safe = re.sub(r"[^a-zA-Z0-9_-]", "_", file_uid)
-            path = self.cache_dir / f"{safe}.mkv"
+            path = self.cache_dir / f"{safe}.raw.mkv"
             self.file_paths[file_uid] = path
         if not path.exists():
             with self._file_init_lock:
@@ -405,21 +408,38 @@ class ChunkStore:
         except OSError:
             return None
 
+    def _cleanup_raw_if_idle_sync(self, file_uid: str):
+        """Jab clean .ready.mkv ban jaye aur koi HTTP stream raw file nahi padh raha -> raw delete karo."""
+        if file_uid not in self.ready_paths:
+            return
+        using_http = any(
+            (s.file_uid == file_uid and not s.is_local_input and s.proc is not None)
+            for s in active_streams.values()
+        )
+        if using_http:
+            return
+        raw_path = self.file_paths.get(file_uid)
+        if raw_path and raw_path.exists():
+            with suppress(FileNotFoundError, OSError):
+                raw_path.unlink()
+
     def _delete_file_sync(self, file_uid: str):
         self.disk_indices.pop(file_uid, None)
         self.file_total_chunks.pop(file_uid, None)
         self.file_sizes.pop(file_uid, None)
         self.file_titles.pop(file_uid, None)
+        self.repairing_uids.discard(file_uid)
         self.play_heads.pop(file_uid, None)
         self.saved_items.pop(file_uid, None)
         self.dl_meta.pop(file_uid, None)
         slot = self.uid_to_slot.pop(file_uid, None)
         if slot is not None:
             self.slot_to_uid.pop(slot, None)
-        path = self.file_paths.pop(file_uid, None)
-        if path:
-            with suppress(FileNotFoundError, OSError):
-                path.unlink()
+        for mapping in (self.file_paths, self.ready_paths):
+            path = mapping.pop(file_uid, None)
+            if path:
+                with suppress(FileNotFoundError, OSError):
+                    path.unlink()
         for k in [k for k in list(self.ram.keys()) if k[0] == file_uid]:
             self.ram.pop(k, None)
         for k in [k for k in list(self.pinned.keys()) if k[0] == file_uid]:
@@ -449,9 +469,17 @@ class ChunkStore:
         t = self.bg_workers.get(file_uid)
         return bool(t and not t.done())
 
+    def is_repaired(self, file_uid: str | None) -> bool:
+        if not file_uid:
+            return False
+        rp = self.ready_paths.get(file_uid)
+        return bool(rp and rp.exists())
+
     def is_fully_cached(self, file_uid: str | None) -> bool:
         if not file_uid:
             return False
+        if self.is_repaired(file_uid):
+            return True
         total = self.file_total_chunks.get(file_uid, 0)
         if total <= 0:
             return False
@@ -461,14 +489,105 @@ class ChunkStore:
         return bool(path and path.exists())
 
     def get_ready_local_path(self, file_uid: str | None) -> str | None:
+        """Pehle repaired .ready.mkv (clean Cues -> 0.1s seek!), warna raw full SSD file."""
+        if not file_uid:
+            return None
+        rp = self.ready_paths.get(file_uid)
+        if rp and rp.exists():
+            return str(rp)
         if self.is_fully_cached(file_uid):
-            return str(self.file_paths[file_uid])
+            p = self.file_paths.get(file_uid)
+            if p and p.exists():
+                return str(p)
         return None
+
+    async def repair_local_file(self, file_uid: str) -> bool:
+        """
+        Lossless 3-5 sec remux (-c copy) jo har keyframe ka naya clean Matroska Cues index
+        banata hai aur 0x00 corrupt bytes saaf karta hai -> 0.1s instant local seek!
+        """
+        if self.is_repaired(file_uid):
+            return True
+        if not self.is_fully_cached(file_uid) or file_uid in self.repairing_uids:
+            return False
+
+        src_path = self.file_paths.get(file_uid)
+        if not src_path or not src_path.exists():
+            return False
+
+        orig_size = src_path.stat().st_size
+        if orig_size <= 0:
+            return False
+
+        if self.free_disk_bytes() < orig_size + (500 * 1024 * 1024):
+            print(f"[REPAIR] {file_uid}: skipped (not enough free SSD for temp remux)")
+            return False
+
+        self.repairing_uids.add(file_uid)
+        safe = re.sub(r"[^a-zA-Z0-9_-]", "_", file_uid)
+        tmp_path = self.cache_dir / f"{safe}.building.mkv"
+        ready_path = self.cache_dir / f"{safe}.ready.mkv"
+        t0 = time.monotonic()
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-fflags", "+discardcorrupt",
+                "-err_detect", "ignore_err",
+                "-max_error_rate", "1.0",
+                "-i", str(src_path),
+                "-map", "0:v:0",
+                "-map", "0:a?",
+                "-c", "copy",
+                "-f", "matroska",
+                str(tmp_path),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=120.0)
+            except asyncio.TimeoutError:
+                with suppress(ProcessLookupError):
+                    proc.kill()
+                with suppress(FileNotFoundError, OSError):
+                    tmp_path.unlink()
+                return False
+
+            if proc.returncode == 0 and tmp_path.exists():
+                new_size = tmp_path.stat().st_size
+                if new_size >= int(orig_size * 0.70):
+                    os.replace(tmp_path, ready_path)
+                    self.ready_paths[file_uid] = ready_path
+                    await asyncio.to_thread(self._cleanup_raw_if_idle_sync, file_uid)
+                    print(
+                        f"[REPAIR] {file_uid}: Clean Cues seek index rebuilt in "
+                        f"{time.monotonic() - t0:.1f}s ({new_size / (1024 * 1024):.0f} MiB)"
+                    )
+                    return True
+
+            with suppress(FileNotFoundError, OSError):
+                tmp_path.unlink()
+            return False
+        except Exception as exc:
+            print(f"[REPAIR] {file_uid} skipped: {exc}")
+            with suppress(FileNotFoundError, OSError):
+                tmp_path.unlink()
+            return False
+        finally:
+            self.repairing_uids.discard(file_uid)
 
     def download_progress(self, file_uid: str | None) -> tuple[int, int, float]:
         if not file_uid:
             return 0, 0, 0.0
         total = self.file_total_chunks.get(file_uid, 0)
+        if self.is_repaired(file_uid):
+            if total <= 0:
+                rp = self.ready_paths[file_uid]
+                total = max(1, int(rp.stat().st_size // CHUNK_SIZE))
+            return total, total, 100.0
         if total <= 0:
             return 0, 0, 0.0
 
@@ -490,6 +609,8 @@ class ChunkStore:
     def buffer_ahead_mb(self, file_uid: str | None) -> int:
         if not file_uid:
             return 0
+        if self.is_repaired(file_uid):
+            return 256
         total = self.file_total_chunks.get(file_uid, 0)
         if total <= 0:
             return 0
@@ -509,16 +630,26 @@ class ChunkStore:
         return count
 
     def total_disk_mb(self) -> int:
-        return sum(len(s) for s in self.disk_indices.values())
+        total = 0
+        seen: set[Path] = set()
+        for mapping in (self.ready_paths, self.file_paths):
+            for p in list(mapping.values()):
+                if p not in seen and p.exists():
+                    seen.add(p)
+                    with suppress(OSError):
+                        total += p.stat().st_size
+        return int(total // (1024 * 1024))
 
     def cached_movies_summary(self) -> str:
-        if not self.file_paths:
+        uids = list(dict.fromkeys(list(self.ready_paths.keys()) + list(self.file_paths.keys())))
+        if not uids:
             return "Empty"
         parts = []
-        for uid in list(self.file_paths.keys()):
+        for uid in uids:
             _, _, pct = self.download_progress(uid)
             name = (self.file_titles.get(uid) or uid)[:22]
-            parts.append(f"{name} ({pct:.0f}%)")
+            tag = "Fixed" if self.is_repaired(uid) else f"{pct:.0f}%"
+            parts.append(f"{name} ({tag})")
         return ", ".join(parts)
 
     def _find_next_missing_disk(self, file_uid: str, start_from: int, max_chunk: int) -> int | None:
@@ -545,10 +676,6 @@ class ChunkStore:
         await asyncio.to_thread(self._delete_file_sync, file_uid)
 
     async def ensure_space_for(self, needed_bytes: int, keep_uid: str | None = None):
-        """
-        Smart SSD retention: purani saved movies tab tak SAFE rahengi jab tak SSD me jagah hai.
-        Sirf space kam padne par sabse purani unused movie auto-delete hogi.
-        """
         min_free = (MIN_FREE_DISK_MB * 1024 * 1024) + max(0, needed_bytes)
         if self.free_disk_bytes() >= min_free:
             return
@@ -558,7 +685,8 @@ class ChunkStore:
             protected.add(keep_uid)
 
         candidates = []
-        for uid in list(self.file_paths.keys()):
+        known = set(self.file_paths.keys()) | set(self.ready_paths.keys())
+        for uid in list(known):
             if uid not in protected:
                 ts = (self.saved_items.get(uid) or {}).get("saved_at", 0.0)
                 candidates.append((ts, uid))
@@ -578,6 +706,7 @@ class ChunkStore:
         )
         all_uids = list(
             set(self.file_paths.keys())
+            | set(self.ready_paths.keys())
             | set(self.disk_indices.keys())
             | set(self.bg_workers.keys())
         )
@@ -616,6 +745,11 @@ class ChunkStore:
                         print(
                             f"[BG-DL] {file_uid}: 100% movie SSD par save ho gayi ({max_chunk + 1} MiB)!"
                         )
+                        # 100% hote hi 3-5 sec lossless index rebuild -> 0.1s local seek!
+                        if on_complete:
+                            with suppress(Exception):
+                                await on_complete(file_uid)
+                        await self.repair_local_file(file_uid)
                         if on_complete:
                             with suppress(Exception):
                                 await on_complete(file_uid)
@@ -720,6 +854,10 @@ class ChunkStore:
                             print(
                                 f"[HTTP-DL] {file_uid}: 100% HTTP movie SSD par save ho gayi!"
                             )
+                            if on_complete:
+                                with suppress(Exception):
+                                    await on_complete(file_uid)
+                            await self.repair_local_file(file_uid)
                             if on_complete:
                                 with suppress(Exception):
                                     await on_complete(file_uid)
@@ -1144,7 +1282,9 @@ def render_pct_bar(pct: float, length: int = 12) -> str:
 
 def render_download_card(file_uid: str) -> tuple[str, InlineKeyboardMarkup]:
     item = store.saved_items.get(file_uid) or {}
-    title = html.escape((item.get("raw_title") or store.file_titles.get(file_uid) or file_uid)[:55])
+    title = html.escape(
+        (item.get("raw_title") or store.file_titles.get(file_uid) or file_uid)[:55]
+    )
     size_str = item.get("size_str") or format_size(store.file_sizes.get(file_uid))
     cached_mb, total_mb, pct = store.download_progress(file_uid)
     slot = store.get_slot_id(file_uid)
@@ -1157,9 +1297,16 @@ def render_download_card(file_uid: str) -> tuple[str, InlineKeyboardMarkup]:
         elapsed = max(1.0, time.monotonic() - started_at)
         speed_str = f" • {cached_mb / elapsed:.1f} MB/s"
 
-    if store.is_fully_cached(file_uid):
-        header = "▸ ᴍᴏᴠɪᴇ ʀᴇᴀᴅʏ ᴏɴ ssᴅ (100%)"
-        status_txt = "100% Downloaded • Instant Local Play Ready!"
+    if file_uid in store.repairing_uids:
+        header = "▸ ʀᴇʙᴜɪʟᴅɪɴɢ ꜰᴀsᴛ-sᴇᴇᴋ ɪɴᴅᴇx (5s)..."
+        status_txt = "100% Downloaded • Clean seek index ban raha hai..."
+        buttons = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("↻ Refresh", callback_data=f"dl_ref_{slot}")]]
+        )
+    elif store.is_fully_cached(file_uid):
+        rep_tag = " • Index Fixed" if store.is_repaired(file_uid) else ""
+        header = f"▸ ᴍᴏᴠɪᴇ ʀᴇᴀᴅʏ ᴏɴ ssᴅ (100%{rep_tag})"
+        status_txt = "100% Ready • Instant Seek + Locked A/V Sync!"
         buttons = InlineKeyboardMarkup(
             [
                 [
@@ -1212,7 +1359,7 @@ def render_saved_library() -> tuple[str, InlineKeyboardMarkup]:
     uids = [
         uid
         for uid in store.saved_items.keys()
-        if uid in store.file_paths or uid in store.disk_indices
+        if uid in store.ready_paths or uid in store.file_paths or uid in store.disk_indices
     ]
     if not uids:
         return (
@@ -1232,8 +1379,11 @@ def render_saved_library() -> tuple[str, InlineKeyboardMarkup]:
         slot = store.get_slot_id(uid)
         title = html.escape((item.get("raw_title") or uid)[:38])
         c_mb, t_mb, pct = store.download_progress(uid)
-        if store.is_fully_cached(uid):
-            state = f"✅ 100% ({t_mb} MB)"
+        if uid in store.repairing_uids:
+            state = "🔧 Rebuilding seek index..."
+        elif store.is_fully_cached(uid):
+            rep = " • Fixed" if store.is_repaired(uid) else ""
+            state = f"✅ 100% ({t_mb} MB{rep})"
         elif store.is_downloading(uid):
             state = f"⬇️ {pct:.1f}% ({c_mb}/{t_mb} MB)"
         else:
@@ -1263,26 +1413,23 @@ def render_saved_library() -> tuple[str, InlineKeyboardMarkup]:
 def render_help_text() -> str:
     return (
         "<b>▸ ᴄᴏᴍᴍᴀɴᴅ ɢᴜɪᴅᴇ (/help)</b>\n\n"
-        "<b>1. ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ &amp; ʟɪʙʀᴀʀʏ (ɴᴇᴡ)</b>\n"
+        "<b>1. ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ &amp; ʟɪʙʀᴀʀʏ</b>\n"
         "<blockquote>"
-        "<code>/dl &lt;link&gt;</code> ya <code>/preload &lt;link&gt;</code> — Play karne se pehle hi movie SSD par download kar lo (video par reply karke bhi chalega)\n"
+        "<code>/dl &lt;link&gt;</code> ya <code>/preload &lt;link&gt;</code> — Play se pehle movie SSD par download + fast-seek index fix kar lo\n"
         "<code>/saved</code> ya <code>/library</code> — SSD par saved movies dekho aur 1-tap Play karo\n"
         "<code>/clearcache</code> — SSD par saved sabhi movies delete karo"
         "</blockquote>\n"
         "<b>2. ᴘʟᴀʏʙᴀᴄᴋ &amp; ǫᴜᴇᴜᴇ</b>\n"
         "<blockquote>"
-        "<code>/play &lt;link&gt; [45:00]</code> — Link ya video reply se play/queue karo (pehle se /dl kiya hua ho toh seedha local SSD se instant chalega)\n"
+        "<code>/play &lt;link&gt; [45:00]</code> — Link ya video reply se play/queue karo (already /dl ho toh seedha local SSD se instant chalega)\n"
         "<code>/fplay &lt;link&gt; [45:00]</code> — Queue bypass karke turant play karo\n"
-        "<code>/queue</code> ya <code>/q</code> — Waiting movies ki list dekho\n"
-        "<code>/skip</code> ya <code>/next</code> — Next queued movie chalao\n"
-        "<code>/clear</code> — Queue clear karo"
+        "<code>/queue</code> | <code>/skip</code> | <code>/clear</code> — Queue manage karo"
         "</blockquote>\n"
         "<b>3. ᴘʟᴀʏᴇʀ ᴄᴏɴᴛʀᴏʟs &amp; ɪɴsᴛᴀɴᴛ sᴇᴇᴋ</b>\n"
         "<blockquote>"
         "<code>/np</code> ya <code>/now</code> — Live progress bar, speed aur SSD % dekho\n"
-        "<code>/seek 45:00</code> — Instant jump (100% SSD par 0.1s seek)\n"
-        "<code>/seek +30</code> / <code>/seek -30</code> — 30 second aage ya peeche jao\n"
-        "<code>/pause</code> | <code>/resume</code> | <code>/stop</code> — Playback control karo (SSD saved movie safe rahegi)"
+        "<code>/seek 45:00</code> / <code>/seek +30</code> / <code>/seek -30</code> — Instant Sync-Locked jump\n"
+        "<code>/pause</code> | <code>/resume</code> | <code>/stop</code> — Playback control karo (SSD saved movies safe rahengi)"
         "</blockquote>\n"
         "<b>4. ǫᴜᴀʟɪᴛʏ, ᴀᴜᴅɪᴏ, ʀᴛᴍᴘ &amp; sʏsᴛᴇᴍ</b>\n"
         "<blockquote>"
@@ -1368,6 +1515,8 @@ def render_now_playing(
     if info.file_uid and total_mb > 0:
         if pct >= 100.0:
             src_tag = "Direct Local" if info.is_local_input else "100% Ready"
+            if store.is_repaired(info.file_uid):
+                src_tag += " • Fixed"
             buf_line = (
                 f"\n<b>◈ {cache_mode} Cache :</b> <code>100% ({total_mb} MB • {src_tag}) • {info.speed}</code>"
             )
@@ -1400,7 +1549,6 @@ def render_now_playing(
 
 
 async def fetch_http_head_info(url: str) -> tuple[int, str | None]:
-    """Direct HTTP URL ka file size aur content-type detect karta hai."""
     timeout = aiohttp.ClientTimeout(total=15)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         with suppress(Exception):
@@ -1431,13 +1579,13 @@ async def trigger_action_stop(delay: float = 1.2):
     stop_event.set()
 
 
-# ================= FFPROBE + FFMPEG FAIL-SAFE ENGINE =================
+# ================= FFPROBE + FFMPEG SYNC-LOCKED ENGINE =================
 async def probe_media(url_or_path: str) -> dict:
     proc = await asyncio.create_subprocess_exec(
         "ffprobe",
         "-v", "quiet",
-        "-probesize", "5M",
-        "-analyzeduration", "5000000",
+        "-probesize", "3M",
+        "-analyzeduration", "3000000",
         "-print_format", "json",
         "-show_streams",
         "-show_format",
@@ -1499,7 +1647,9 @@ async def probe_media(url_or_path: str) -> dict:
     }
 
 
-def resolve_video_strategy(chat_id: int, info: StreamSession) -> tuple[bool, int, str]:
+def resolve_video_strategy(
+    chat_id: int, info: StreamSession, start_sec: int = 0
+) -> tuple[bool, int, str]:
     mode = info.override_mode or chat_video_mode.get(chat_id, "auto")
     cap = info.override_height or chat_quality_cap.get(chat_id, 1080)
     high_bitrate = info.v_bitrate > MAX_COPY_BITRATE
@@ -1510,6 +1660,10 @@ def resolve_video_strategy(chat_id: int, info: StreamSession) -> tuple[bool, int
     elif mode == "copy" and info.can_copy_video:
         use_copy = True
         tag = "Original Copy (Forced)"
+    elif start_sec > 0:
+        # CRITICAL SYNC FIX: /seek par frame-accurate Sync-Lock encode -> 100% locked A/V sync!
+        use_copy = False
+        tag = f"Sync-Lock {cap}p"
     elif mode == "smooth":
         use_copy = False
         tag = f"Auto-Safe {cap}p" if info.override_mode else f"Smooth {cap}p"
@@ -1529,8 +1683,9 @@ def resolve_video_strategy(chat_id: int, info: StreamSession) -> tuple[bool, int
 def can_restore_original(chat_id: int, info: StreamSession) -> bool:
     if info.restore_attempts >= MAX_RESTORE_ATTEMPTS:
         return False
-    if info.block_copy_restore or info.safe_seek_fallback:
-        target_h = chat_quality_cap.get(chat_id, 1080)
+    target_h = chat_quality_cap.get(chat_id, 1080)
+    # Seeked ya corrupt stream par sirf resolution upgrade karo (copy par wapas mat jao -> no A/V desync)
+    if info.block_copy_restore or info.safe_seek_fallback or info.base_offset > 0:
         return info.override_height is not None and info.override_height < target_h
     return info.override_mode is not None or info.override_height is not None
 
@@ -1548,28 +1703,34 @@ def build_ffmpeg_cmd(
     audio_offset: float = 0.0,
     safe_seek_fallback: bool = False,
 ) -> list[str]:
+    copy_video = use_video_copy and not safe_seek_fallback
+
     cmd = [
         "ffmpeg",
         "-hide_banner",
         "-loglevel", "warning",
         "-nostats",
         "-progress", "pipe:1",
+        # NO +igndts (wo A/V sync tod deta tha)! Sirf corrupt packet guard rakho.
         "-fflags", "+discardcorrupt",
+        "-err_detect", "ignore_err",
+        "-max_error_rate", "1.0",
     ]
-    if safe_seek_fallback:
-        cmd += ["-err_detect", "ignore_err"]
 
     if start_sec > 0:
-        if not safe_seek_fallback:
-            cmd += ["-noaccurate_seek"]
+        # Fast input seek with default accurate seek -> video & audio exact same millisecond par cut honge!
         cmd += ["-ss", str(start_sec)]
 
     if not safe_seek_fallback:
         cmd += ["-re"]
 
+    # Local SSD par small probe = instant (<0.1s) open!
+    probe_size = "2M" if (is_local_file and not safe_seek_fallback) else "5M"
+    analyze_dur = "2000000" if (is_local_file and not safe_seek_fallback) else "5000000"
+
     cmd += [
-        "-probesize", "8M" if (is_local_file or safe_seek_fallback) else "5M",
-        "-analyzeduration", "8000000" if (is_local_file or safe_seek_fallback) else "5000000",
+        "-probesize", probe_size,
+        "-analyzeduration", analyze_dur,
         "-thread_queue_size", "2048",
     ]
 
@@ -1593,15 +1754,15 @@ def build_ffmpeg_cmd(
     else:
         cmd += ["-map", "1:a:0", "-shortest"]
 
-    if use_video_copy and not safe_seek_fallback:
+    if copy_video:
         cmd += ["-c:v", "copy"]
     else:
         if max_height <= 480:
-            preset, crf, maxrate, bufsize = "superfast", "23", "1300k", "2600k"
+            crf, maxrate, bufsize = "23", "1300k", "2600k"
         elif max_height <= 720:
-            preset, crf, maxrate, bufsize = "superfast", "21", "2100k", "4200k"
+            crf, maxrate, bufsize = "22", "2200k", "4400k"
         else:
-            preset, crf, maxrate, bufsize = "ultrafast", "22", "2800k", "5600k"
+            crf, maxrate, bufsize = "21", "3200k", "6400k"
 
         vf_parts = [f"scale=-2:'min({max_height},trunc(ih/2)*2)'"]
         if safe_seek_fallback:
@@ -1612,12 +1773,14 @@ def build_ffmpeg_cmd(
             "-vf", ",".join(vf_parts),
             "-fps_mode", "cfr",
             "-c:v", "libx264",
-            "-preset", preset,
+            "-preset", "ultrafast",  # 0 B-frames -> zero reorder lag & instant RTMP start
             "-pix_fmt", "yuv420p",
             "-crf", crf,
             "-maxrate", maxrate,
             "-bufsize", bufsize,
             "-g", "48",
+            "-keyint_min", "48",
+            "-sc_threshold", "0",
             "-threads", "4",
         ]
 
@@ -1629,7 +1792,8 @@ def build_ffmpeg_cmd(
         af_parts.append(f"adelay={delay_ms}:all=1")
     elif has_audio and audio_offset < -0.01:
         af_parts.append(f"atrim=start={abs(audio_offset):.3f},asetpts=PTS-STARTPTS")
-    af_parts.append("aresample=async=1:min_hard_comp=0.100")
+    # first_pts=0 -> audio exact 0.000s par video clock ke saath lock rahega!
+    af_parts.append("aresample=async=1:min_hard_comp=0.100:first_pts=0")
     if safe_seek_fallback:
         af_parts.append("arealtime=limit=2")
 
@@ -1641,6 +1805,7 @@ def build_ffmpeg_cmd(
         "-ac", "2",
         "-avoid_negative_ts", "make_zero",
         "-max_muxing_queue_size", "4096",
+        "-flush_packets", "1",
         "-flvflags", "no_duration_filesize",
         "-rtmp_live", "live",
         "-f", "flv",
@@ -1667,7 +1832,7 @@ async def stop_ffmpeg_process(info: StreamSession | None):
         with suppress(ProcessLookupError):
             proc.terminate()
         try:
-            await asyncio.wait_for(proc.wait(), timeout=2.0)
+            await asyncio.wait_for(proc.wait(), timeout=0.6)
         except asyncio.TimeoutError:
             with suppress(ProcessLookupError):
                 proc.kill()
@@ -1735,13 +1900,12 @@ async def restore_original_quality(chat_id: int, info: StreamSession):
         info.slow_ticks = 0
         info.dts_errors = 0
 
-        if info.block_copy_restore or info.safe_seek_fallback:
+        info.override_height = None
+        if info.block_copy_restore or info.safe_seek_fallback or pos > 0:
             info.override_mode = "smooth"
-            info.override_height = None
-            note = f"Auto-Restored Full Smooth ({info.restore_attempts}/{MAX_RESTORE_ATTEMPTS})"
+            note = f"Auto-Restored Full HD ({info.restore_attempts}/{MAX_RESTORE_ATTEMPTS})"
         else:
             info.override_mode = None
-            info.override_height = None
             note = f"Auto-Restored Original ({info.restore_attempts}/{MAX_RESTORE_ATTEMPTS})"
 
         info.fallback_note = note
@@ -1751,7 +1915,7 @@ async def restore_original_quality(chat_id: int, info: StreamSession):
             if info.status_msg:
                 with suppress(MessageNotModified, Exception):
                     await info.status_msg.edit(
-                        render_now_playing(chat_id, info, "Restored to Original Quality"),
+                        render_now_playing(chat_id, info, "Restored to Full Quality"),
                         reply_markup=build_controls(
                             paused=False, has_queue=bool(chat_queues[chat_id])
                         ),
@@ -1773,6 +1937,17 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
             step = info.recover_count
             resume_at = info.current_position()
             startup_ebml_stall = (info.first_out_sec is None) and (info.ebml_errors > 0)
+            corrupt_spot_stall = info.corrupt_errors > 0
+
+            # Agar local file 100% hai par abhi tak repair nahi hui -> 4s lossless repair chala do!
+            if (
+                (startup_ebml_stall or corrupt_spot_stall)
+                and info.file_uid
+                and store.is_fully_cached(info.file_uid)
+                and not store.is_repaired(info.file_uid)
+            ):
+                await stop_ffmpeg_process(info)
+                await store.repair_local_file(info.file_uid)
 
             if startup_ebml_stall:
                 info.block_copy_restore = True
@@ -1800,6 +1975,14 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
                         info.fallback_note = "Backup RTMP Active"
                     else:
                         info.fallback_note = "Final MKV Retry (#5)"
+            elif corrupt_spot_stall and step <= 2:
+                info.block_copy_restore = True
+                info.override_mode = "smooth"
+                info.override_height = 720
+                info.safe_seek_fallback = True
+                skip_s = 6 if step == 1 else 15
+                resume_at += skip_s
+                info.fallback_note = f"Skipped Corrupt +{skip_s}s Safe-RT (#{step})"
             elif step == 1:
                 if info.first_out_sec is None:
                     info.safe_seek_fallback = True
@@ -1807,30 +1990,32 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
                     info.override_height = 720
                     info.fallback_note = "Safe-RT 720p (#1)"
                 else:
-                    info.fallback_note = f"Auto-Heal #{step}"
+                    info.safe_seek_fallback = True
+                    resume_at += 3
+                    info.fallback_note = f"Auto-Heal Safe-RT (#{step})"
             elif step == 2:
                 if info.source_ref:
                     with suppress(Exception):
                         await get_cached_message(
                             info.source_ref[0], info.source_ref[1], force_refresh=True
                         )
-                resume_at += 2
+                resume_at += 5
                 info.safe_seek_fallback = True
                 info.override_mode = "smooth"
-                info.override_height = chat_quality_cap.get(chat_id, 1080)
-                info.fallback_note = f"Refreshed + Safe-RT (#{step})"
+                info.override_height = 720
+                info.fallback_note = f"Refreshed + Safe-RT 720p (#{step})"
             elif step == 3:
                 info.override_mode = "smooth"
                 info.override_height = 720
                 info.audio_index = 0
                 info.safe_seek_fallback = True
-                resume_at += 3
-                info.fallback_note = f"Safe-RT 720p (#{step})"
+                resume_at += 10
+                info.fallback_note = f"Safe-RT 720p +10s (#{step})"
             elif step == 4:
                 info.override_mode = "smooth"
                 info.override_height = 480
                 info.safe_seek_fallback = True
-                resume_at += 5
+                resume_at += 15
                 info.fallback_note = f"Safe-RT 480p (#{step})"
             else:
                 if has_backup_rtmp() and not info.use_backup_rtmp:
@@ -1847,7 +2032,7 @@ async def recover_stream(chat_id: int, info: StreamSession, reason: str):
                 f"({info.fallback_note}) at {resume_at}s"
             )
             await stop_ffmpeg_process(info)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.6)
             if active_streams.get(chat_id) is info:
                 try:
                     await launch_rtmp_stream(chat_id, info, start_sec=resume_at)
@@ -1881,6 +2066,8 @@ async def handle_stream_finished(chat_id: int, finished_info: StreamSession):
         if active_streams.get(chat_id) is not finished_info:
             return
         active_streams.pop(chat_id, None)
+        if finished_info.file_uid:
+            await asyncio.to_thread(store._cleanup_raw_if_idle_sync, finished_info.file_uid)
 
         if chat_queues[chat_id]:
             next_item = chat_queues[chat_id].popleft()
@@ -1907,10 +2094,17 @@ async def handle_stream_finished(chat_id: int, finished_info: StreamSession):
 
 
 async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int = 0):
+    was_running = info.proc is not None
     await stop_ffmpeg_process(info)
 
+    # RTMP socket settle gap (sirf jab purana FFmpeg abhi-abhi band hua ho)
+    if was_running:
+        await asyncio.sleep(0.25)
+
     rtmp_target = get_rtmp_target(chat_id, use_backup=info.use_backup_rtmp)
-    use_copy, max_height, quality_label = resolve_video_strategy(chat_id, info)
+    use_copy, max_height, quality_label = resolve_video_strategy(
+        chat_id, info, start_sec=start_sec
+    )
     info.quality = quality_label
     info.active_use_copy = use_copy
     info.active_height = max_height
@@ -1919,6 +2113,10 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
     media_input = local_path if local_path else info.stream_url
     is_local = bool(local_path)
     info.is_local_input = is_local
+
+    # Agar repaired local SSD mil gayi toh purani raw file clean kar do
+    if is_local and info.file_uid:
+        await asyncio.to_thread(store._cleanup_raw_if_idle_sync, info.file_uid)
 
     if not is_local:
         store.hold_bg(BG_HOLD_ON_START_SEC)
@@ -1940,9 +2138,11 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
         mode_str = f"SAFE-RT {max_height}p (NO -re)"
     elif use_copy:
         mode_str = "DIRECT COPY"
+    elif start_sec > 0:
+        mode_str = f"SYNC-LOCK {max_height}p"
     else:
         mode_str = f"SMOOTH {max_height}p"
-    src_str = "LOCAL-SSD" if is_local else "HTTP-LIVE"
+    src_str = "LOCAL-SSD-FIXED" if store.is_repaired(info.file_uid) else ("LOCAL-SSD" if is_local else "HTTP-LIVE")
     srv_tag = "BACKUP" if info.use_backup_rtmp else "PRIMARY"
     print(
         f"[RTMP] Starting chat={chat_id} ss={start_sec}s mode={mode_str} src={src_str} rtmp={srv_tag}"
@@ -1968,6 +2168,7 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
     info.healthy_ticks = 0
     info.dts_errors = 0
     info.ebml_errors = 0
+    info.corrupt_errors = 0
     info.bg_triggered = False
     info.paused = False
     info.paused_pos = start_sec
@@ -2014,6 +2215,12 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
                     low = text.lower()
                     if "invalid as first byte of an ebml" in low:
                         info.ebml_errors += 1
+                        info.corrupt_errors += 1
+                    elif (
+                        "invalid data found when processing input" in low
+                        or "channel element" in low
+                    ):
+                        info.corrupt_errors += 1
                     if info.active_use_copy and (
                         "non-monotonic dts" in low or "invalid, clipping" in low
                     ):
@@ -2168,7 +2375,7 @@ async def launch_rtmp_stream(chat_id: int, info: StreamSession, start_sec: int =
     info.stderr_task = asyncio.create_task(read_stderr())
     info.watchdog_task = asyncio.create_task(watchdog_loop())
 
-    await asyncio.sleep(0.8)
+    await asyncio.sleep(0.4)
     if proc.returncode is not None and proc.returncode != 0:
         raise RuntimeError(
             "FFmpeg RTMP connect nahi kar paya. /setrtmp se Server URL aur Stream Key verify karo."
@@ -2275,7 +2482,7 @@ async def prepare_and_play_item(chat_id: int, item: dict, status_msg: Message):
         base_offset=start_sec,
         paused_pos=start_sec,
     )
-    _, _, session.quality = resolve_video_strategy(chat_id, session)
+    _, _, session.quality = resolve_video_strategy(chat_id, session, start_sec=start_sec)
     active_streams[chat_id] = session
 
     try:
@@ -2500,9 +2707,9 @@ async def resolve_play_request(message: Message) -> dict:
 )
 async def start_command(_, message: Message):
     await message.reply(
-        "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ (ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ + ᴅɪʀᴇᴄᴛ ssᴅ)</b>\n"
+        "<b>▸ ᴠᴄ ᴍᴏᴠɪᴇ sᴛʀᴇᴀᴍᴇʀ (ꜰᴀsᴛ-sᴇᴇᴋ + sʏɴᴄ-ʟᴏᴄᴋ)</b>\n"
         "<blockquote>"
-        "<b>◈ Pre-Download :</b> <code>/dl &lt;link&gt;</code> (play se pehle SSD par save karo)\n"
+        "<b>◈ Pre-Download :</b> <code>/dl &lt;link&gt;</code> (download + auto seek-index rebuild)\n"
         "<b>◈ Saved Movies :</b> <code>/saved</code> (1-tap Play from SSD)\n"
         "<b>◈ Quick Play :</b> <code>/play &lt;link&gt; [45:00]</code> ya video reply\n"
         "<b>◈ Full Guide :</b> <code>/help</code>"
@@ -2546,13 +2753,13 @@ async def preload_command(_, message: Message):
     tg_msg = item.get("tg_msg")
     tg_media = item.get("tg_media")
 
-    # Already 100% cached -> instant ready card!
     if store.is_fully_cached(file_uid):
         store.register_saved_item(file_uid, item)
+        if not store.is_repaired(file_uid) and file_uid not in store.repairing_uids:
+            await store.repair_local_file(file_uid)
         text, kb = render_download_card(file_uid)
         return await status_msg.edit(text, reply_markup=kb)
 
-    # Already downloading -> show live card
     if store.is_downloading(file_uid):
         store.register_saved_item(file_uid, item)
         store.dl_meta[file_uid] = {
@@ -2564,7 +2771,7 @@ async def preload_command(_, message: Message):
         text, kb = render_download_card(file_uid)
         return await status_msg.edit(text, reply_markup=kb)
 
-    async def _on_dl_complete(done_uid: str):
+    async def _on_dl_update(done_uid: str):
         meta = store.dl_meta.get(done_uid) or {}
         s_msg = meta.get("status_msg")
         if s_msg:
@@ -2598,10 +2805,9 @@ async def preload_command(_, message: Message):
             file_uid,
             last_chunk,
             source_ref=item["source_ref"],
-            on_complete=_on_dl_complete,
+            on_complete=_on_dl_update,
         )
     else:
-        # Direct HTTP URL Pre-Download
         size, ctype = await fetch_http_head_info(item["stream_url"])
         if size <= 0:
             return await status_msg.edit(
@@ -2626,7 +2832,7 @@ async def preload_command(_, message: Message):
             item["stream_url"],
             file_uid,
             size,
-            on_complete=_on_dl_complete,
+            on_complete=_on_dl_update,
         )
 
     text, kb = render_download_card(file_uid)
@@ -2790,7 +2996,7 @@ async def mode_command(_, message: Message):
             "<b>▸ sᴛʀᴇᴀᴍ ᴍᴏᴅᴇ</b>\n"
             f"<blockquote>"
             f"<b>◈ Current :</b> <code>{cur}</code>\n"
-            f"<b>◈ auto :</b> <code>H.264 &lt;=6.5Mbps Copy + Auto-Lag Backup/Restore</code>\n"
+            f"<b>◈ auto :</b> <code>00:00 par Original Copy + Seek par Sync-Lock HD</code>\n"
             f"<b>◈ smooth :</b> <code>Har movie par zero-stutter capped encode</code>\n"
             f"<b>◈ copy :</b> <code>Force 100% Original Copy (H.264)</code>\n\n"
             f"Switch: <code>/mode auto</code> | <code>/mode smooth</code> | <code>/mode copy</code>"
@@ -2843,11 +3049,11 @@ async def quality_command(_, message: Message):
 
     if info:
         async with chat_locks[chat_id]:
+            pos = info.current_position()
             info.override_height = None
             info.restore_attempts = 0
-            use_copy, _, _ = resolve_video_strategy(chat_id, info)
+            use_copy, _, _ = resolve_video_strategy(chat_id, info, start_sec=pos)
             if not use_copy:
-                pos = info.current_position()
                 info.fallback_note = ""
                 info.recover_count = 0
                 await launch_rtmp_stream(chat_id, info, start_sec=pos)
@@ -3053,13 +3259,22 @@ async def seek_command(_, message: Message):
         )
 
     async with chat_locks[chat_id]:
-        tag = "Direct Local SSD" if store.is_fully_cached(info.file_uid) else "Priority Stream"
+        if store.is_repaired(info.file_uid):
+            tag = "Instant Local SSD • Fixed"
+        elif store.is_fully_cached(info.file_uid):
+            tag = "Direct Local SSD"
+        else:
+            tag = "Priority Stream"
+
         status_msg = await message.reply(
             f"<blockquote><code>Jumping to {format_duration(target_sec)} ({tag})...</code></blockquote>"
         )
         try:
             info.recover_count = 0
             info.safe_seek_fallback = False
+            info.override_mode = None
+            info.override_height = None
+            info.fallback_note = ""
             await launch_rtmp_stream(chat_id, info, start_sec=target_sec)
             info.status_msg = status_msg
             await status_msg.edit(
@@ -3179,6 +3394,8 @@ async def stop_command(_, message: Message):
         info = active_streams.pop(chat_id, None)
         chat_queues[chat_id].clear()
         await stop_ffmpeg_process(info)
+        if info and info.file_uid:
+            await asyncio.to_thread(store._cleanup_raw_if_idle_sync, info.file_uid)
         store.release_bg_hold()
         await message.reply(
             "<b>▸ sᴛʀᴇᴀᴍ ᴇɴᴅᴇᴅ</b>\n"
@@ -3388,6 +3605,9 @@ async def vc_controls_handler(_, query: CallbackQuery):
                 await query.answer(f"Jumping to {format_duration(target_sec)}...")
                 info.recover_count = 0
                 info.safe_seek_fallback = False
+                info.override_mode = None
+                info.override_height = None
+                info.fallback_note = ""
                 await launch_rtmp_stream(chat_id, info, start_sec=target_sec)
                 with suppress(MessageNotModified):
                     await query.message.edit_text(
@@ -3401,6 +3621,8 @@ async def vc_controls_handler(_, query: CallbackQuery):
                 info = active_streams.pop(chat_id, None)
                 chat_queues[chat_id].clear()
                 await stop_ffmpeg_process(info)
+                if info and info.file_uid:
+                    await asyncio.to_thread(store._cleanup_raw_if_idle_sync, info.file_uid)
                 store.release_bg_hold()
                 with suppress(MessageNotModified):
                     await query.message.edit_text(
@@ -3427,12 +3649,12 @@ async def start_http_server() -> web.AppRunner:
 
 async def register_bot_commands():
     commands = [
-        BotCommand("dl", "Play se pehle hi movie SSD par pre-download karein"),
+        BotCommand("dl", "Play se pehle movie SSD par download + seek-index fix karein"),
         BotCommand("saved", "SSD par saved movies dekhein aur 1-tap play karein"),
         BotCommand("play", "Play/queue karein: /play <link> [45:00] ya video reply"),
         BotCommand("fplay", "Queue bypass karke turant play karein"),
         BotCommand("np", "Live progress bar, speed aur SSD % dekhein"),
-        BotCommand("seek", "Instant jump (100% SSD par direct local seek)"),
+        BotCommand("seek", "Fast Sync-Locked jump (45:00 ya +30)"),
         BotCommand("audio", "Dual-audio movie ka track badlein"),
         BotCommand("avsync", "Audio-video sync offset (+0.5 / -0.5 / 0)"),
         BotCommand("mode", "auto | smooth | copy stream mode"),
@@ -3461,11 +3683,11 @@ async def notify_owner_boot(me):
     with suppress(Exception):
         await bot.send_message(
             OWNER_ID,
-            "<b>▸ ʙᴏᴛ ᴏɴʟɪɴᴇ (ᴘʀᴇ-ᴅᴏᴡɴʟᴏᴀᴅ + ᴅɪʀᴇᴄᴛ ssᴅ)</b>\n"
+            "<b>▸ ʙᴏᴛ ᴏɴʟɪɴᴇ (ꜰᴀsᴛ-sᴇᴇᴋ + sʏɴᴄ-ʟᴏᴄᴋ)</b>\n"
             f"<blockquote>"
             f"<b>◈ Bot :</b> <code>@{me.username}</code>\n"
             f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>\n"
-            f"<b>◈ Engine :</b> <code>/dl Pre-Download • /saved Library • No-Freeze MKV</code>"
+            f"<b>◈ Engine :</b> <code>Auto Index Rebuild • Sync-Lock Seek • No +igndts</code>"
             f"</blockquote>",
         )
 
@@ -3485,7 +3707,7 @@ async def main():
     runner = await start_http_server()
     print(
         f"Direct-SSD RTMP Bot running on 127.0.0.1:{STREAM_PORT} "
-        f"(/dl Pre-Download + /saved Library + No-Freeze MKV Guard)"
+        f"(Auto Index Rebuild + Sync-Lock Seek)"
     )
     await notify_owner_boot(me)
 
