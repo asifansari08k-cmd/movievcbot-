@@ -1,3 +1,4 @@
+
 name: Run VC Movie Bot
 
 on:
@@ -27,8 +28,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install Cloudflared Tunnel
+      - name: Install FFmpeg & Cloudflared
         run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
           chmod +x /usr/local/bin/cloudflared
 
@@ -37,7 +40,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Watch Party Bot
+      - name: Run Watch Party Website + Bot
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
