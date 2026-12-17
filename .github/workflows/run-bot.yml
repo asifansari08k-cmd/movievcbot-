@@ -4,10 +4,12 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'vercel.json'
 
 permissions:
   actions: write
-  contents: read
+  contents: write
 
 concurrency:
   group: vc-movie-bot-live
@@ -39,7 +41,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Watch Party Website + Bot
+      - name: Run Watch Party Backend
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
