@@ -8,7 +8,8 @@ import shutil
 import signal
 import threading
 import time
-from collections import OrderedDict, defaultdict
+import traceback
+from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ except ImportError:
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
+import aiohttp
 from aiohttp import web
 from pyrogram import Client, enums, filters
 from pyrogram.errors import FloodWait
@@ -38,32 +40,26 @@ API_ID = 37314366
 API_HASH = "bd4c934697e7e91942ac911a5a287b46"
 BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
 
-# Bot Owner ID (/restart & /clearrooms sirf is ID par chalega)
+# Bot Owner ID (/restart & /clearall sirf is ID par chalega)
 OWNER_ID = 9199947957
 
-# Optional custom domain (GitHub Actions par cloudflared auto HTTPS link banayega)
 STATIC_PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
 
 SERVER_PORT = int(os.environ.get("PORT", "8080"))
-CHUNK_SIZE = 1024 * 1024        # 1 MiB Telegram chunk
-MAX_RAM_CHUNKS = 64             # 64 MiB shared RAM LRU (dono dosto ko instant serve)
-MAX_PINNED_CHUNKS = 12          # Header + EOF pinned for fast browser seek
-DISK_CACHE_DIR = Path("/tmp/wp_cache")
-MAX_ROOMS = 8
-MAX_PARALLEL_FETCHES = 4
-CHUNK_RETRIES = 4
-CHUNK_TIMEOUT = 15.0
-CACHE_TTL = 1500                # 25 min message cache (file_ref expiry se pehle)
+STORAGE_DIR = Path("/tmp/wp_storage")
+MIN_FREE_DISK_MB = 800          # SSD 800 MB se kam bache toh sabse purani unused movie auto-delete
+UPLOAD_CHUNK_MAX_MB = 30        # Per-chunk HTTP cap (browser 20 MB chunks bhejega -> Cloudflare safe)
+CHUNK_TIMEOUT = 20.0
 # ==========================================
 
 bot = Client(
-    "watch_party_bot",
+    "watch_party_web",
     api_id=API_ID,
     api_hash=API_HASH.strip(),
     bot_token=BOT_TOKEN.strip(),
     parse_mode=enums.ParseMode.HTML,
-    max_concurrent_transmissions=MAX_PARALLEL_FETCHES,
+    max_concurrent_transmissions=4,
     in_memory=True,
 )
 
@@ -74,20 +70,20 @@ tunnel_proc: asyncio.subprocess.Process | None = None
 tunnel_task: asyncio.Task | None = None
 
 
-# ================= ROOM DATA MODEL =================
+# ================= ROOM / STORAGE MODEL =================
 @dataclass
-class WatchRoom:
+class MovieRoom:
     room_id: str
     title: str
-    size_str: str
-    source_type: str                 # "tg" | "http"
-    video_src: str                   # "/video/<room_id>" ya direct URL
-    file_uid: str | None = None
-    file_size: int = 0
-    mime_type: str = "video/mp4"
-    source_ref: tuple[int | str, int] | None = None
+    raw_path: Path
+    ready_path: Path | None = None
+    total_bytes: int = 0
+    done_bytes: int = 0
+    status: str = "uploading"        # uploading | downloading | optimizing | ready | error
+    status_text: str = "Starting..."
     created_at: float = field(default_factory=time.monotonic)
-    # Shared Sync State
+    task: asyncio.Task | None = None
+    # 2-Way Watch Party Sync State
     playing: bool = False
     position: float = 0.0
     updated_at: float = field(default_factory=time.monotonic)
@@ -103,244 +99,35 @@ class WatchRoom:
     def viewer_names(self) -> list[str]:
         return [info["name"] for info in self.clients.values()]
 
-
-rooms: OrderedDict[str, WatchRoom] = OrderedDict()
-msg_cache: dict[str, tuple[Message, float]] = {}
-
-
-# ================= MESSAGE CACHE + AUTO FILE_REF REFRESH =================
-def put_cached_message(chat_id: int | str, msg_id: int, msg: Message):
-    key = f"{chat_id}:{msg_id}"
-    msg_cache[key] = (msg, time.monotonic())
-    if len(msg_cache) > 100:
-        oldest = min(msg_cache, key=lambda k: msg_cache[k][1])
-        msg_cache.pop(oldest, None)
-
-
-async def get_cached_message(
-    chat_id: int | str, msg_id: int, *, force_refresh: bool = False
-) -> Message | None:
-    key = f"{chat_id}:{msg_id}"
-    now = time.monotonic()
-    if not force_refresh:
-        cached = msg_cache.get(key)
-        if cached and (now - cached[1]) < CACHE_TTL:
-            return cached[0]
-
-    msg = await asyncio.wait_for(bot.get_messages(chat_id, msg_id), timeout=15.0)
-    if not msg or msg.empty:
+    def playable_path(self) -> Path | None:
+        if self.ready_path and self.ready_path.exists():
+            return self.ready_path
+        if self.status == "ready" and self.raw_path.exists():
+            return self.raw_path
         return None
-    put_cached_message(chat_id, msg_id, msg)
-    return msg
+
+    def progress_pct(self) -> float:
+        if self.status == "ready":
+            return 100.0
+        if self.total_bytes > 0:
+            return min(99.9, (self.done_bytes / self.total_bytes) * 100.0)
+        return 0.0
+
+    def to_dict(self) -> dict:
+        p = self.playable_path()
+        size_b = p.stat().st_size if p and p.exists() else (self.total_bytes or self.done_bytes)
+        return {
+            "room_id": self.room_id,
+            "title": self.title,
+            "status": self.status,
+            "status_text": self.status_text,
+            "progress": round(self.progress_pct(), 1),
+            "size_str": format_size(size_b),
+            "viewers": len(self.clients),
+        }
 
 
-def is_file_ref_error(exc: Exception) -> bool:
-    txt = str(exc).upper()
-    return "FILE_REFERENCE" in txt or "FILE_REF" in txt
-
-
-# ================= SHARED CHUNK CACHE (EK BAAR FETCH -> DONO KO INSTANT) =================
-class SharedChunkCache:
-    def __init__(self, cache_dir: Path):
-        self.cache_dir = cache_dir
-        self.pinned: OrderedDict[tuple[str, int], bytes] = OrderedDict()
-        self.ram: OrderedDict[tuple[str, int], bytes] = OrderedDict()
-        self.disk_indices: dict[str, set[int]] = defaultdict(set)
-        self.inflight: dict[tuple[str, int], asyncio.Task] = {}
-        self.semaphore = asyncio.Semaphore(MAX_PARALLEL_FETCHES)
-
-    def reset_dir(self):
-        shutil.rmtree(self.cache_dir, ignore_errors=True)
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-
-    def _uid_dir(self, file_uid: str) -> Path:
-        return self.cache_dir / re.sub(r"[^a-zA-Z0-9_-]", "_", file_uid)
-
-    def _write_disk_sync(self, file_uid: str, idx: int, data: bytes) -> bool:
-        try:
-            if shutil.disk_usage(self.cache_dir).free < 400 * 1024 * 1024:
-                return False
-            folder = self._uid_dir(file_uid)
-            folder.mkdir(parents=True, exist_ok=True)
-            tmp = folder / f"{idx}.tmp"
-            final = folder / f"{idx}.chk"
-            tmp.write_bytes(data)
-            os.replace(tmp, final)
-            return True
-        except OSError:
-            return False
-
-    def _read_disk_sync(self, file_uid: str, idx: int) -> bytes | None:
-        try:
-            return (self._uid_dir(file_uid) / f"{idx}.chk").read_bytes()
-        except OSError:
-            return None
-
-    def clear_file(self, file_uid: str | None):
-        if not file_uid:
-            return
-        self.disk_indices.pop(file_uid, None)
-        shutil.rmtree(self._uid_dir(file_uid), ignore_errors=True)
-        for store in (self.ram, self.pinned):
-            for k in [k for k in list(store.keys()) if k[0] == file_uid]:
-                store.pop(k, None)
-
-    def _store_ram(self, key: tuple[str, int], data: bytes, pin: bool = False):
-        target = self.pinned if pin else self.ram
-        limit = MAX_PINNED_CHUNKS if pin else MAX_RAM_CHUNKS
-        target[key] = data
-        target.move_to_end(key)
-        while len(target) > limit:
-            target.popitem(last=False)
-
-    async def _fetch_one(
-        self,
-        msg: Message,
-        key: tuple[str, int],
-        idx: int,
-        *,
-        pin: bool = False,
-        source_ref: tuple[int | str, int] | None = None,
-    ) -> bytes:
-        file_uid = key[0]
-        active_msg = msg
-        last_exc: Exception | None = None
-        for attempt in range(1, CHUNK_RETRIES + 1):
-            ait = None
-            try:
-                async with self.semaphore:
-                    gen = bot.stream_media(active_msg, offset=idx, limit=1)
-                    ait = gen.__aiter__()
-                    try:
-                        data = await asyncio.wait_for(ait.__anext__(), timeout=CHUNK_TIMEOUT)
-                    except StopAsyncIteration:
-                        return b""
-                    if data:
-                        self._store_ram(key, data, pin=pin)
-                        wrote = await asyncio.to_thread(
-                            self._write_disk_sync, file_uid, idx, data
-                        )
-                        if wrote:
-                            self.disk_indices[file_uid].add(idx)
-                    return data
-            except FloodWait as fw:
-                await asyncio.sleep(min(int(fw.value) + 1, 15))
-                last_exc = fw
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                last_exc = exc
-                if is_file_ref_error(exc) and source_ref:
-                    fresh = await get_cached_message(
-                        source_ref[0], source_ref[1], force_refresh=True
-                    )
-                    if fresh:
-                        active_msg = fresh
-                        continue
-                await asyncio.sleep(min(0.4 * attempt, 2.0))
-            finally:
-                if ait is not None:
-                    with suppress(Exception):
-                        await ait.aclose()
-        if last_exc:
-            raise last_exc
-        return b""
-
-    async def get_chunk(
-        self,
-        msg: Message,
-        file_uid: str,
-        idx: int,
-        *,
-        pin: bool = False,
-        source_ref: tuple[int | str, int] | None = None,
-    ) -> bytes:
-        key = (file_uid, idx)
-        if key in self.pinned:
-            self.pinned.move_to_end(key)
-            return self.pinned[key]
-        if key in self.ram:
-            self.ram.move_to_end(key)
-            data = self.ram[key]
-            if pin:
-                self._store_ram(key, data, pin=True)
-            return data
-        if idx in self.disk_indices.get(file_uid, set()):
-            disk_data = await asyncio.to_thread(self._read_disk_sync, file_uid, idx)
-            if disk_data is not None:
-                self._store_ram(key, disk_data, pin=pin)
-                return disk_data
-            self.disk_indices[file_uid].discard(idx)
-
-        task = self.inflight.get(key)
-        if task is None:
-            task = asyncio.create_task(
-                self._fetch_one(msg, key, idx, pin=pin, source_ref=source_ref)
-            )
-            self.inflight[key] = task
-
-            def _done(t: asyncio.Task, k=key):
-                if self.inflight.get(k) is t:
-                    self.inflight.pop(k, None)
-                if not t.cancelled():
-                    with suppress(Exception):
-                        t.exception()
-
-            task.add_done_callback(_done)
-        return await asyncio.shield(task)
-
-    def prefetch_ahead(
-        self,
-        msg: Message,
-        file_uid: str,
-        idx: int,
-        max_chunk: int,
-        source_ref: tuple[int | str, int] | None = None,
-    ):
-        for step in (1, 2, 3):
-            nxt = idx + step
-            if nxt > max_chunk:
-                break
-            key = (file_uid, nxt)
-            if (
-                key not in self.pinned
-                and key not in self.ram
-                and nxt not in self.disk_indices.get(file_uid, set())
-                and key not in self.inflight
-            ):
-                task = asyncio.create_task(
-                    self._fetch_one(msg, key, nxt, pin=False, source_ref=source_ref)
-                )
-                self.inflight[key] = task
-
-                def _done(t: asyncio.Task, k=key):
-                    if self.inflight.get(k) is t:
-                        self.inflight.pop(k, None)
-                    if not t.cancelled():
-                        with suppress(Exception):
-                            t.exception()
-
-                task.add_done_callback(_done)
-
-    async def warmup(
-        self, msg: Message, media, source_ref: tuple[int | str, int] | None = None
-    ):
-        """Start + End chunks pin karta hai taaki browser me video 1 sec me open & seek ho."""
-        file_size = media.file_size
-        if not file_size:
-            return
-        uid = media.file_unique_id
-        last = (file_size - 1) // CHUNK_SIZE
-        indices = sorted({i for i in (0, 1, last - 1, last) if 0 <= i <= last})
-        await asyncio.wait_for(
-            asyncio.gather(
-                *(self.get_chunk(msg, uid, i, pin=True, source_ref=source_ref) for i in indices)
-            ),
-            timeout=25.0,
-        )
-
-
-cache = SharedChunkCache(DISK_CACHE_DIR)
+rooms: OrderedDict[str, MovieRoom] = OrderedDict()
 
 
 # ================= HELPERS =================
@@ -363,9 +150,17 @@ def normalize_direct_url(url: str) -> str:
     return f"https://pixeldrain.com/api/file/{pd.group(1)}" if pd else url
 
 
+def safe_ext(filename: str | None) -> str:
+    if filename:
+        ext = Path(filename).suffix.lower()
+        if ext in (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ts"):
+            return ext
+    return ".mp4"
+
+
 def format_size(num_bytes: int | None) -> str:
     if not num_bytes:
-        return "Stream"
+        return "0 MB"
     size = float(num_bytes)
     for unit in ("B", "KB", "MB", "GB"):
         if size < 1024:
@@ -380,22 +175,53 @@ def format_uptime(seconds: int) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d}"
 
 
-def browser_friendly_mime(filename: str | None, raw_mime: str | None) -> str:
-    low_name = (filename or "").lower()
-    low_mime = (raw_mime or "").lower()
-    if low_name.endswith(".webm") or "webm" in low_mime:
-        return "video/webm"
-    return "video/mp4"
+def free_disk_bytes() -> int:
+    try:
+        return shutil.disk_usage(STORAGE_DIR).free
+    except Exception:
+        return 0
 
 
-def register_room(room: WatchRoom):
-    rooms[room.room_id] = room
-    while len(rooms) > MAX_ROOMS:
-        _, old_room = rooms.popitem(last=False)
-        if old_room.file_uid and not any(
-            r.file_uid == old_room.file_uid for r in rooms.values()
-        ):
-            cache.clear_file(old_room.file_uid)
+def free_disk_gb() -> str:
+    fb = free_disk_bytes()
+    return f"{fb / (1024 * 1024 * 1024):.1f} GB" if fb else "N/A"
+
+
+async def delete_room(room_id: str) -> bool:
+    room = rooms.pop(room_id, None)
+    if not room:
+        return False
+    if room.task and not room.task.done():
+        room.task.cancel()
+        with suppress(asyncio.CancelledError):
+            await room.task
+    for ws in list(room.clients.keys()):
+        with suppress(Exception):
+            await ws.close()
+    for p in (room.raw_path, room.ready_path):
+        if p:
+            with suppress(FileNotFoundError, OSError):
+                p.unlink()
+    tmp_mp4 = STORAGE_DIR / f"{room.room_id}.converting.mp4"
+    with suppress(FileNotFoundError, OSError):
+        tmp_mp4.unlink()
+    return True
+
+
+async def ensure_disk_space(needed_bytes: int, keep_room_id: str | None = None):
+    min_free = (MIN_FREE_DISK_MB * 1024 * 1024) + max(0, needed_bytes)
+    if free_disk_bytes() >= min_free:
+        return
+    # Sabse purane room jisme abhi koi viewer nahi hai unhe hatao
+    for rid in list(rooms.keys()):
+        if free_disk_bytes() >= min_free:
+            break
+        if rid == keep_room_id:
+            continue
+        r = rooms.get(rid)
+        if r and len(r.clients) == 0 and r.status in ("ready", "error"):
+            print(f"[STORAGE] Auto-removing old movie {rid} to free SSD space")
+            await delete_room(rid)
 
 
 async def trigger_action_stop(delay: float = 1.2):
@@ -406,12 +232,260 @@ async def trigger_action_stop(delay: float = 1.2):
     stop_event.set()
 
 
-# ================= CLOUDFLARE QUICK TUNNEL (AUTO PUBLIC HTTPS) =================
+# ================= AUTO BROWSER-SAFE MP4 OPTIMIZER =================
+async def probe_codecs(path: Path) -> tuple[str, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "ffprobe",
+        "-v", "quiet",
+        "-print_format", "json",
+        "-show_streams",
+        str(path),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+    except asyncio.TimeoutError:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        return "", "", ""
+
+    if proc.returncode != 0 or not stdout:
+        return "", "", ""
+    try:
+        data = json.loads(stdout.decode("utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return "", "", ""
+
+    v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    a = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
+    return (
+        (v or {}).get("codec_name", ""),
+        (v or {}).get("pix_fmt", ""),
+        (a or {}).get("codec_name", ""),
+    )
+
+
+async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = None):
+    """
+    Browser playback fix:
+    - MP4 + H.264 + AAC -> turant Ready (0 sec!)
+    - MKV / AC3 / EAC3 + H.264 -> ~10-15 sec lossless video copy + AAC + faststart MP4
+    - HEVC (x265) -> ultrafast H.264 + AAC + faststart MP4 (taaki kisi phone par black screen na aaye)
+    """
+    try:
+        if not room.raw_path.exists():
+            room.status = "error"
+            room.status_text = "File save nahi ho payi."
+            return
+
+        room.status = "optimizing"
+        room.status_text = "Checking codec for browser..."
+        v_codec, pix_fmt, a_codec = await probe_codecs(room.raw_path)
+        ext = room.raw_path.suffix.lower()
+
+        is_h264 = v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p", "")
+        is_browser_audio = a_codec in ("aac", "mp3", "")
+
+        # Already 100% browser-compatible MP4
+        if ext in (".mp4", ".m4v") and is_h264 and is_browser_audio:
+            room.ready_path = room.raw_path
+            room.status = "ready"
+            room.status_text = "Ready (Direct MP4)"
+            print(f"[READY] {room.room_id}: Direct MP4 ready ({room.title})")
+        else:
+            raw_size = room.raw_path.stat().st_size
+            if free_disk_bytes() < raw_size + (400 * 1024 * 1024):
+                # Agar temp copy ke liye space nahi -> raw file hi serve karo
+                room.ready_path = room.raw_path
+                room.status = "ready"
+                room.status_text = "Ready (Original File)"
+            else:
+                tmp_out = STORAGE_DIR / f"{room.room_id}.converting.mp4"
+                final_out = STORAGE_DIR / f"{room.room_id}.ready.mp4"
+
+                if is_h264:
+                    room.status_text = "Fixing MKV/Audio -> MP4 (10-15s)..."
+                    cmd = [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(room.raw_path),
+                        "-map", "0:v:0", "-map", "0:a:0?",
+                        "-c:v", "copy",
+                        "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+                        "-movflags", "+faststart",
+                        str(tmp_out),
+                    ]
+                else:
+                    room.status_text = f"Converting {v_codec or 'HEVC'} -> Browser MP4..."
+                    cmd = [
+                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(room.raw_path),
+                        "-map", "0:v:0", "-map", "0:a:0?",
+                        "-vf", "scale=-2:'min(1080,trunc(ih/2)*2)'",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                        "-pix_fmt", "yuv420p", "-threads", "4",
+                        "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                        "-movflags", "+faststart",
+                        str(tmp_out),
+                    ]
+
+                t0 = time.monotonic()
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+                )
+                await proc.communicate()
+
+                if proc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 0:
+                    os.replace(tmp_out, final_out)
+                    with suppress(FileNotFoundError, OSError):
+                        room.raw_path.unlink()
+                    room.ready_path = final_out
+                    room.total_bytes = final_out.stat().st_size
+                    room.done_bytes = room.total_bytes
+                    room.status = "ready"
+                    room.status_text = f"Ready (Browser MP4 • {time.monotonic() - t0:.0f}s)"
+                    print(f"[OPTIMIZED] {room.room_id}: Browser MP4 ready in {time.monotonic() - t0:.1f}s")
+                else:
+                    with suppress(FileNotFoundError, OSError):
+                        tmp_out.unlink()
+                    room.ready_path = room.raw_path
+                    room.status = "ready"
+                    room.status_text = "Ready (Original File)"
+
+        if notify_msg:
+            text, kb = build_room_reply(room)
+            with suppress(Exception):
+                await notify_msg.edit(text, reply_markup=kb)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        traceback.print_exc()
+        room.status = "error"
+        room.status_text = f"Optimize error: {str(exc)[:100]}"
+        if notify_msg:
+            with suppress(Exception):
+                await notify_msg.edit(
+                    f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>"
+                )
+
+
+# ================= BACKGROUND DOWNLOADERS (TG & DIRECT HTTP) =================
+async def download_tg_to_storage(room: MovieRoom, target_msg: Message, notify_msg: Message | None):
+    try:
+        room.status = "downloading"
+        room.status_text = "Downloading from Telegram to SSD..."
+        written = 0
+        last_edit = time.monotonic()
+        t0 = time.monotonic()
+
+        with open(room.raw_path, "wb") as f:
+            gen = bot.stream_media(target_msg)
+            ait = gen.__aiter__()
+            try:
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(ait.__anext__(), timeout=CHUNK_TIMEOUT)
+                    except StopAsyncIteration:
+                        break
+                    if not chunk:
+                        break
+                    await asyncio.to_thread(f.write, chunk)
+                    written += len(chunk)
+                    room.done_bytes = written
+
+                    now = time.monotonic()
+                    if now - last_edit >= 3.0:
+                        last_edit = now
+                        spd = written / max(1.0, now - t0) / (1024 * 1024)
+                        room.status_text = f"Downloading {room.progress_pct():.1f}% ({spd:.1f} MB/s)"
+                        if notify_msg:
+                            with suppress(Exception):
+                                await notify_msg.edit(
+                                    "<b>▸ sᴀᴠɪɴɢ ᴛᴏ ᴡᴇʙsɪᴛᴇ sᴛᴏʀᴀɢᴇ...</b>\n"
+                                    f"<blockquote>"
+                                    f"<b>◈ Movie :</b> <code>{html.escape(room.title)}</code>\n"
+                                    f"<b>◈ Progress :</b> <code>{room.progress_pct():.1f}% ({format_size(written)} / {format_size(room.total_bytes)})</code>\n"
+                                    f"<b>◈ Speed :</b> <code>{spd:.1f} MB/s</code>"
+                                    f"</blockquote>"
+                                )
+            finally:
+                with suppress(Exception):
+                    await ait.aclose()
+
+        await optimize_for_browser(room, notify_msg=notify_msg)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        traceback.print_exc()
+        room.status = "error"
+        room.status_text = f"TG Download error: {str(exc)[:100]}"
+        if notify_msg:
+            with suppress(Exception):
+                await notify_msg.edit(
+                    f"<b>▸ ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>"
+                )
+
+
+async def download_http_to_storage(room: MovieRoom, url: str, notify_msg: Message | None = None):
+    try:
+        room.status = "downloading"
+        room.status_text = "Connecting to URL..."
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=30)
+        t0 = time.monotonic()
+        last_edit = t0
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, allow_redirects=True) as resp:
+                if resp.status >= 400:
+                    raise RuntimeError(f"HTTP {resp.status} from URL")
+                cl = resp.headers.get("Content-Length")
+                if cl and cl.isdigit():
+                    room.total_bytes = int(cl)
+                    await ensure_disk_space(room.total_bytes, keep_room_id=room.room_id)
+
+                written = 0
+                with open(room.raw_path, "wb") as f:
+                    async for chunk in resp.content.iter_chunked(512 * 1024):
+                        if not chunk:
+                            continue
+                        await asyncio.to_thread(f.write, chunk)
+                        written += len(chunk)
+                        room.done_bytes = written
+
+                        now = time.monotonic()
+                        if now - last_edit >= 2.0:
+                            last_edit = now
+                            spd = written / max(1.0, now - t0) / (1024 * 1024)
+                            pct_txt = f"{room.progress_pct():.1f}%" if room.total_bytes else format_size(written)
+                            room.status_text = f"Downloading {pct_txt} ({spd:.1f} MB/s)"
+                            if notify_msg:
+                                with suppress(Exception):
+                                    await notify_msg.edit(
+                                        "<b>▸ sᴀᴠɪɴɢ ᴜʀʟ ᴛᴏ ᴡᴇʙsɪᴛᴇ sᴛᴏʀᴀɢᴇ...</b>\n"
+                                        f"<blockquote><code>{html.escape(room.title)}</code>\n"
+                                        f"<code>{room.status_text}</code></blockquote>"
+                                    )
+
+        await optimize_for_browser(room, notify_msg=notify_msg)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        traceback.print_exc()
+        room.status = "error"
+        room.status_text = f"URL Error: {str(exc)[:100]}"
+        if notify_msg:
+            with suppress(Exception):
+                await notify_msg.edit(
+                    f"<b>▸ ᴜʀʟ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>"
+                )
+
+
+# ================= CLOUDFLARE QUICK TUNNEL =================
 async def start_tunnel_manager():
     global public_url, tunnel_proc, tunnel_task
     if STATIC_PUBLIC_URL:
         public_url = STATIC_PUBLIC_URL
-        print(f"[TUNNEL] Using static PUBLIC_URL: {public_url}")
+        print(f"[TUNNEL] Static PUBLIC_URL: {public_url}")
         return
 
     if not shutil.which("cloudflared"):
@@ -424,11 +498,7 @@ async def start_tunnel_manager():
         global public_url, tunnel_proc
         while not stop_event.is_set():
             proc = await asyncio.create_subprocess_exec(
-                "cloudflared",
-                "tunnel",
-                "--no-autoupdate",
-                "--url",
-                f"http://127.0.0.1:{SERVER_PORT}",
+                "cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{SERVER_PORT}",
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -443,7 +513,7 @@ async def start_tunnel_manager():
                     m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", text)
                     if m:
                         public_url = m.group(0)
-                        print(f"[TUNNEL] Live HTTPS URL: {public_url}")
+                        print(f"[TUNNEL] Live Website URL: {public_url}")
                         ready_event.set()
             except asyncio.CancelledError:
                 with suppress(ProcessLookupError):
@@ -454,7 +524,6 @@ async def start_tunnel_manager():
                     await proc.wait()
 
             if not stop_event.is_set():
-                print("[TUNNEL] Reconnecting cloudflared in 3s...")
                 await asyncio.sleep(3)
 
     tunnel_task = asyncio.create_task(_run_tunnel())
@@ -462,7 +531,344 @@ async def start_tunnel_manager():
         await asyncio.wait_for(ready_event.wait(), timeout=20.0)
 
 
-# ================= WATCH PARTY HTML PLAYER (2-WAY SYNC) =================
+# ================= WEBSITE HTML: HOME (UPLOAD + STORAGE LIBRARY) =================
+HOME_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Watch Party • Movie Storage</title>
+<style>
+  :root {
+    --bg: #050505;
+    --card: rgba(20, 20, 28, 0.85);
+    --border: rgba(255, 255, 255, 0.1);
+    --accent: #7c5cff;
+    --accent2: #2dd4ff;
+    --ok: #22c55e;
+    --danger: #ef4444;
+    --text: #f4f4f8;
+    --muted: #9a9ab0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { background: var(--bg); color: var(--text); min-height: 100dvh; padding-bottom: 40px; }
+  header {
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    background: rgba(10,10,15,0.9); backdrop-filter: blur(12px);
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    position: sticky; top: 0; z-index: 20;
+  }
+  header h1 { font-size: 18px; background: linear-gradient(90deg, #fff, var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .pill { font-size: 12px; padding: 5px 11px; border-radius: 999px; background: rgba(45,212,255,0.12); border: 1px solid rgba(45,212,255,0.3); color: var(--accent2); }
+
+  .wrap { max-width: 960px; margin: 20px auto; padding: 0 14px; display: flex; flex-direction: column; gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; backdrop-filter: blur(10px); }
+  .card h2 { font-size: 15px; margin-bottom: 12px; color: #fff; }
+
+  .dropzone {
+    border: 1.5px dashed rgba(124,92,255,0.55); border-radius: 14px; padding: 26px 16px;
+    text-align: center; background: rgba(124,92,255,0.06); cursor: pointer; transition: .2s;
+  }
+  .dropzone:hover { background: rgba(124,92,255,0.12); border-color: var(--accent2); }
+  .dropzone p { font-size: 14px; margin-bottom: 6px; }
+  .dropzone small { font-size: 12px; color: var(--muted); }
+  input[type=file] { display: none; }
+
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  input[type=text] {
+    flex: 1; min-width: 200px; background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+    color: var(--text); padding: 10px 13px; border-radius: 10px; font-size: 13px; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+
+  button, a.btn {
+    text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.08); color: var(--text); border: 1px solid var(--border);
+    padding: 9px 14px; border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: .15s;
+  }
+  button.primary, a.btn.primary { background: linear-gradient(135deg, var(--accent), #4f46e5); border-color: transparent; }
+  button.danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .prog-wrap { margin-top: 14px; display: none; }
+  .prog-wrap.show { display: block; }
+  .bar-bg { width: 100%; height: 10px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; margin: 8px 0; }
+  .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .2s; }
+  .prog-info { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .movie-item {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 13px 14px; border-radius: 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+  }
+  .m-meta { min-width: 0; flex: 1; }
+  .m-title { font-size: 14px; font-weight: 600; word-break: break-word; }
+  .m-sub { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.08); }
+  .tag.ready { background: rgba(34,197,94,0.18); color: #86efac; border: 1px solid rgba(34,197,94,0.35); }
+  .tag.work { background: rgba(45,212,255,0.15); color: var(--accent2); border: 1px solid rgba(45,212,255,0.3); }
+  .tag.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
+  .m-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .empty { text-align: center; padding: 24px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Watch Party • Cloud Storage</h1>
+    <span id="diskBadge" class="pill">Free SSD: ...</span>
+  </header>
+
+  <div class="wrap">
+    <section class="card">
+      <h2>1. Phone / PC Se Movie Upload Karo (Storage Me Save Hogi)</h2>
+      <label class="dropzone" for="fileInput" id="dropzone">
+        <p><b>Tap karke Movie select karo</b> (MP4 / MKV / MOV)</p>
+        <small>Chunked upload (20 MB parts) • Auto browser-safe MP4 fix • Koi size block nahi</small>
+      </label>
+      <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.mov,.webm" />
+
+      <div id="uploadProg" class="prog-wrap">
+        <div class="prog-info">
+          <span id="upName">Uploading...</span>
+          <span id="upPct">0%</span>
+        </div>
+        <div class="bar-bg"><div id="upBar" class="bar-fill"></div></div>
+        <div class="prog-info">
+          <span id="upDetail">0 MB / 0 MB</span>
+          <span id="upSpeed">0 MB/s</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <input id="urlInput" type="text" placeholder="Ya Direct MP4 / MKV / Pixeldrain link paste karo..." />
+        <button id="urlBtn" class="primary">Save URL to Storage</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="margin:0;">2. Saved Movies (Watch Together)</h2>
+        <button id="refreshBtn">Refresh</button>
+      </div>
+      <div id="movieList" class="list">
+        <div class="empty">Loading storage...</div>
+      </div>
+    </section>
+  </div>
+
+<script>
+(() => {
+  const CHUNK_SIZE = 20 * 1024 * 1024; // 20 MB per request (Cloudflare 100MB limit safe)
+  const fileInput = document.getElementById("fileInput");
+  const uploadProg = document.getElementById("uploadProg");
+  const upName = document.getElementById("upName");
+  const upPct = document.getElementById("upPct");
+  const upBar = document.getElementById("upBar");
+  const upDetail = document.getElementById("upDetail");
+  const upSpeed = document.getElementById("upSpeed");
+  const urlInput = document.getElementById("urlInput");
+  const urlBtn = document.getElementById("urlBtn");
+  const movieList = document.getElementById("movieList");
+  const diskBadge = document.getElementById("diskBadge");
+
+  let uploading = false;
+
+  function fmtMB(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function sendChunk(url, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(e.loaded);
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error(`HTTP ${xhr.status}: ${xhr.responseText || "Upload failed"}`));
+      };
+      xhr.onerror = () => reject(new Error("Network drop during chunk upload"));
+      xhr.send(blob);
+    });
+  }
+
+  async function uploadFile(file) {
+    if (uploading) return alert("Ek upload pehle se chal raha hai.");
+    uploading = true;
+    uploadProg.classList.add("show");
+    upName.textContent = file.name;
+    upPct.textContent = "0%";
+    upBar.style.width = "0%";
+
+    try {
+      const initRes = await fetch("/api/upload/init", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      if (!initRes.ok) throw new Error(await initRes.text());
+      const { room_id } = await initRes.json();
+
+      const startedAt = Date.now();
+      let offset = 0;
+      while (offset < file.size) {
+        const end = Math.min(offset + CHUNK_SIZE, file.size);
+        const slice = file.slice(offset, end);
+
+        let sent = false;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            await sendChunk(`/api/upload/chunk/${room_id}?offset=${offset}`, slice, (loaded) => {
+              const totalDone = offset + loaded;
+              const pct = Math.min(99.9, (totalDone / file.size) * 100);
+              const secs = Math.max(0.5, (Date.now() - startedAt) / 1000);
+              const spd = (totalDone / secs) / (1024 * 1024);
+              upPct.textContent = pct.toFixed(1) + "%";
+              upBar.style.width = pct + "%";
+              upDetail.textContent = `${fmtMB(totalDone)} / ${fmtMB(file.size)}`;
+              upSpeed.textContent = `${spd.toFixed(1)} MB/s`;
+            });
+            sent = true;
+            break;
+          } catch (err) {
+            if (attempt === 3) throw err;
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+        }
+        if (!sent) throw new Error("Chunk upload failed");
+        offset = end;
+      }
+
+      upPct.textContent = "100%";
+      upBar.style.width = "100%";
+      upSpeed.textContent = "Finalizing...";
+
+      const finRes = await fetch(`/api/upload/finish/${room_id}`, { method: "POST" });
+      if (!finRes.ok) throw new Error(await finRes.text());
+
+      upSpeed.textContent = "Saved!";
+      await loadRooms();
+    } catch (err) {
+      alert("Upload Error: " + err.message);
+      upSpeed.textContent = "Failed";
+    } finally {
+      uploading = false;
+      fileInput.value = "";
+    }
+  }
+
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files && fileInput.files[0]) uploadFile(fileInput.files[0]);
+  });
+
+  urlBtn.addEventListener("click", async () => {
+    const url = urlInput.value.trim();
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+      return alert("Sahi http:// ya https:// direct movie link paste karo.");
+    }
+    urlBtn.disabled = true;
+    try {
+      const res = await fetch("/api/import_url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      urlInput.value = "";
+      await loadRooms();
+    } catch (err) {
+      alert("Error: " + err.message);
+    } finally {
+      urlBtn.disabled = false;
+    }
+  });
+
+  async function loadRooms() {
+    try {
+      const res = await fetch("/api/rooms");
+      const data = await res.json();
+      diskBadge.textContent = `Free SSD: ${data.free_disk}`;
+      const list = data.rooms || [];
+
+      if (!list.length) {
+        movieList.innerHTML = `<div class="empty">Abhi storage khaali hai. Upar se movie upload karo ya Telegram bot me forward karo!</div>`;
+        return;
+      }
+
+      movieList.innerHTML = "";
+      list.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = "movie-item";
+        const tagClass = m.status === "ready" ? "ready" : (m.status === "error" ? "err" : "work");
+        const roomUrl = `${location.origin}/room/${m.room_id}`;
+
+        const meta = document.createElement("div");
+        meta.className = "m-meta";
+        meta.innerHTML = `
+          <div class="m-title"></div>
+          <div class="m-sub">
+            <span class="tag ${tagClass}"></span>
+            <span>${m.size_str}</span>
+            <span>• ${m.viewers} watching</span>
+          </div>
+        `;
+        meta.querySelector(".m-title").textContent = m.title;
+        meta.querySelector(".tag").textContent = m.status === "ready" ? "Ready" : m.status_text;
+
+        const actions = document.createElement("div");
+        actions.className = "m-actions";
+
+        if (m.status === "ready") {
+          const watchBtn = document.createElement("a");
+          watchBtn.className = "btn primary";
+          watchBtn.href = `/room/${m.room_id}`;
+          watchBtn.textContent = "Watch Together";
+
+          const copyBtn = document.createElement("button");
+          copyBtn.textContent = "Copy Link";
+          copyBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(roomUrl);
+              copyBtn.textContent = "Copied!";
+              setTimeout(() => (copyBtn.textContent = "Copy Link"), 1600);
+            } catch (_) {
+              prompt("Ye link dost ko bhej do:", roomUrl);
+            }
+          };
+          actions.appendChild(watchBtn);
+          actions.appendChild(copyBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = async () => {
+          if (!confirm(`"${m.title}" ko storage se delete karein?`)) return;
+          await fetch(`/api/rooms/${m.room_id}`, { method: "DELETE" });
+          loadRooms();
+        };
+        actions.appendChild(delBtn);
+
+        div.appendChild(meta);
+        div.appendChild(actions);
+        movieList.appendChild(div);
+      });
+    } catch (_) {}
+  }
+
+  document.getElementById("refreshBtn").addEventListener("click", loadRooms);
+  loadRooms();
+  setInterval(loadRooms, 3000);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# ================= WEBSITE HTML: 2-WAY SYNC WATCH PARTY PLAYER =================
 PLAYER_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -493,12 +899,13 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5555; display: inline-block; }
   .dot.on { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
   .top-btns { display: flex; gap: 8px; flex-shrink: 0; }
-  button {
+  button, a.btn {
+    text-decoration: none; display: inline-flex; align-items: center;
     background: rgba(255,255,255,0.08); color: var(--text); border: 1px solid var(--border);
     padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 500; cursor: pointer;
     transition: transform .1s, background .15s;
   }
-  button:hover { background: rgba(255,255,255,0.14); }
+  button:hover, a.btn:hover { background: rgba(255,255,255,0.14); }
   button:active { transform: scale(0.96); }
   button.primary { background: linear-gradient(135deg, var(--accent), #4f46e5); border-color: transparent; }
 
@@ -564,7 +971,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   <div id="joinOverlay" class="overlay">
     <div class="join-card">
       <h2>Watch Party Ready</h2>
-      <p><b>__TITLE__</b><br/>Apna naam daalo aur Join dabao — dono ka video auto-sync ho jayega.</p>
+      <p><b>__TITLE__</b><br/>Apna naam daalo aur Join dabao — dono ka player exact sync ho jayega.</p>
       <input id="nameInput" type="text" maxlength="20" placeholder="Apna naam (e.g. Asif / Dost)" />
       <button id="joinBtn" class="primary">Join &amp; Sync Movie</button>
     </div>
@@ -580,15 +987,16 @@ PLAYER_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="top-btns">
+      <a href="/" class="btn">Library</a>
       <button id="copyBtn">Copy Link</button>
-      <button id="resyncBtn" class="primary">Sync Now</button>
+      <button id="resyncBtn" class="primary">Sync</button>
     </div>
   </header>
 
   <main>
     <section class="stage">
       <div class="video-box">
-        <video id="player" controls playsinline preload="metadata" src="__VIDEO_SRC__"></video>
+        <video id="player" controls playsinline preload="metadata" src="/media/__ROOM_ID__"></video>
         <div id="toast" class="toast">Synced</div>
       </div>
 
@@ -706,13 +1114,13 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     suppress(1100);
 
     const targetPos = Math.max(0, Number(state.position) || 0);
-    if (Math.abs((video.currentTime || 0) - targetPos) > 0.7) {
+    if (Math.abs((video.currentTime || 0) - targetPos) > 0.6) {
       try { video.currentTime = targetPos; } catch (_) {}
     }
 
     if (state.playing) {
       if (video.paused) {
-        video.play().catch(() => showToast("Screen par tap karke Play allow karo"));
+        video.play().catch(() => showToast("Play button dabao"));
       }
     } else {
       if (!video.paused) video.pause();
@@ -763,7 +1171,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
         if (!joined || isSuppressed() || video.seeking) return;
         const drift = Math.abs((video.currentTime || 0) - msg.position);
         const stateMismatch = msg.playing ? video.paused : !video.paused;
-        if (drift > 1.8 || stateMismatch) {
+        if (drift > 1.5 || stateMismatch) {
           applyRoomState(msg);
         }
       } else if (msg.type === "chat") {
@@ -789,7 +1197,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     clearTimeout(seekDebounce);
     seekDebounce = setTimeout(() => {
       sendMsg({ type: "seek", position: video.currentTime, playing: !video.paused });
-    }, 120);
+    }, 100);
   });
 
   video.addEventListener("timeupdate", () => {
@@ -822,7 +1230,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
       await navigator.clipboard.writeText(location.href);
       showToast("Room link copy ho gaya!");
     } catch (_) {
-      showToast("URL bar se link copy kar lo");
+      prompt("Ye link dost ko bhej do:", location.href);
     }
   });
 
@@ -841,7 +1249,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     joinOverlay.classList.add("hidden");
     suppress(1200);
     connectWS();
-    // Unlock mobile playback gesture without broadcasting false play event
     video.play().then(() => {
       if (!latestRoomState || !latestRoomState.playing) video.pause();
     }).catch(() => {});
@@ -861,9 +1268,136 @@ PLAYER_HTML = r"""<!DOCTYPE html>
 """
 
 
-# ================= HTTP & WEBSOCKET HANDLERS =================
-async def health_handler(_request: web.Request):
-    return web.Response(text="Watch Party Bot Online")
+# ================= WEB & API HANDLERS =================
+async def home_page_handler(_request: web.Request):
+    return web.Response(text=HOME_HTML, content_type="text/html")
+
+
+async def api_list_rooms(_request: web.Request):
+    return web.json_response(
+        {
+            "free_disk": free_disk_gb(),
+            "rooms": [r.to_dict() for r in reversed(list(rooms.values()))],
+        }
+    )
+
+
+async def api_delete_room(request: web.Request):
+    room_id = request.match_info["room_id"]
+    ok = await delete_room(room_id)
+    if not ok:
+        return web.Response(status=404, text="Room not found")
+    return web.json_response({"ok": True})
+
+
+async def api_upload_init(request: web.Request):
+    data = await request.json()
+    filename = str(data.get("filename") or "movie.mp4").strip()
+    size = int(data.get("size") or 0)
+    if size <= 0:
+        return web.Response(status=400, text="Invalid file size")
+
+    room_id = secrets.token_hex(4)
+    await ensure_disk_space(size, keep_room_id=room_id)
+    if free_disk_bytes() < size + (300 * 1024 * 1024):
+        return web.Response(
+            status=507,
+            text=f"Server SSD par jagah kam hai (Free: {free_disk_gb()}). Purani movie delete karo.",
+        )
+
+    ext = safe_ext(filename)
+    raw_path = STORAGE_DIR / f"{room_id}.raw{ext}"
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    # Sparse file pre-allocate
+    fd = os.open(raw_path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        os.ftruncate(fd, size)
+    finally:
+        os.close(fd)
+
+    room = MovieRoom(
+        room_id=room_id,
+        title=Path(filename).name[:70],
+        raw_path=raw_path,
+        total_bytes=size,
+        done_bytes=0,
+        status="uploading",
+        status_text="Uploading 0%",
+    )
+    rooms[room_id] = room
+    return web.json_response({"room_id": room_id})
+
+
+def _pwrite_chunk_sync(path: Path, offset: int, data: bytes):
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        written = 0
+        mv = memoryview(data)
+        while written < len(data):
+            n = os.pwrite(fd, mv[written:], offset + written)
+            if n <= 0:
+                raise OSError("Short disk write")
+            written += n
+    finally:
+        os.close(fd)
+
+
+async def api_upload_chunk(request: web.Request):
+    room_id = request.match_info["room_id"]
+    room = rooms.get(room_id)
+    if not room or room.status != "uploading":
+        return web.Response(status=404, text="Upload session not found")
+
+    try:
+        offset = int(request.query.get("offset", "0"))
+    except ValueError:
+        return web.Response(status=400, text="Invalid offset")
+
+    cur_off = offset
+    async for part in request.content.iter_chunked(512 * 1024):
+        if not part:
+            continue
+        await asyncio.to_thread(_pwrite_chunk_sync, room.raw_path, cur_off, part)
+        cur_off += len(part)
+        room.done_bytes = max(room.done_bytes, cur_off)
+
+    room.status_text = f"Uploading {room.progress_pct():.1f}%"
+    return web.json_response({"ok": True, "done": room.done_bytes})
+
+
+async def api_upload_finish(request: web.Request):
+    room_id = request.match_info["room_id"]
+    room = rooms.get(room_id)
+    if not room:
+        return web.Response(status=404, text="Room not found")
+
+    room.done_bytes = room.total_bytes
+    room.status = "optimizing"
+    room.status_text = "Checking browser compatibility..."
+    room.task = asyncio.create_task(optimize_for_browser(room))
+    return web.json_response({"ok": True, "room_id": room_id})
+
+
+async def api_import_url(request: web.Request):
+    data = await request.json()
+    raw_url = str(data.get("url") or "").strip()
+    if not raw_url.startswith(("http://", "https://")):
+        return web.Response(status=400, text="Valid http/https URL chahiye")
+
+    clean_url = normalize_direct_url(raw_url)
+    title = clean_url.split("/")[-1].split("?")[0] or "Direct Movie.mp4"
+    room_id = secrets.token_hex(4)
+    ext = safe_ext(title)
+    room = MovieRoom(
+        room_id=room_id,
+        title=title[:70],
+        raw_path=STORAGE_DIR / f"{room_id}.raw{ext}",
+        status="downloading",
+        status_text="Starting URL download...",
+    )
+    rooms[room_id] = room
+    room.task = asyncio.create_task(download_http_to_storage(room, clean_url))
+    return web.json_response({"ok": True, "room_id": room_id})
 
 
 async def room_page_handler(request: web.Request):
@@ -873,104 +1407,46 @@ async def room_page_handler(request: web.Request):
         return web.Response(
             status=404,
             content_type="text/html",
-            text="<body style='background:#050505;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh'><h2>Room expire ho chuka hai ya galat link hai.</h2></body>",
+            text="<body style='background:#050505;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh'><div><h2>Room nahi mila ya delete ho chuka hai.</h2><p style='margin-top:10px'><a href='/' style='color:#2dd4ff'>Home Library par wapas jao</a></p></div></body>",
+        )
+    if room.status != "ready":
+        return web.Response(
+            status=200,
+            content_type="text/html",
+            text=f"<meta http-equiv='refresh' content='3'><body style='background:#050505;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh;text-align:center'><div><h2>{html.escape(room.title)}</h2><p style='color:#2dd4ff;margin-top:10px'>{html.escape(room.status_text)}</p><p style='color:#888;margin-top:8px;font-size:13px'>Page khud refresh ho jayega jaise hi movie ready hogi...</p></div></body>",
         )
 
+    p = room.playable_path()
+    size_str = format_size(p.stat().st_size if p and p.exists() else room.total_bytes)
     page = (
         PLAYER_HTML.replace("__TITLE__", html.escape(room.title))
-        .replace("__SIZE__", html.escape(room.size_str))
-        .replace("__VIDEO_SRC__", html.escape(room.video_src))
+        .replace("__SIZE__", html.escape(size_str))
         .replace("__ROOM_ID__", html.escape(room.room_id))
     )
     return web.Response(text=page, content_type="text/html")
 
 
-async def video_stream_handler(request: web.Request):
+async def media_file_handler(request: web.Request):
+    """Real local SSD file serving -> kernel-level Range seeking, 0.1s instant seek!"""
     room_id = request.match_info["room_id"]
     room = rooms.get(room_id)
-    if not room or room.source_type != "tg" or not room.source_ref or not room.file_uid:
-        return web.Response(status=404, text="Video not found")
-
-    chat_id, msg_id = room.source_ref
-    try:
-        msg = await get_cached_message(chat_id, msg_id)
-    except Exception:
-        return web.Response(status=504, text="Telegram fetch timeout")
-    if not msg:
-        return web.Response(status=404, text="Message not found")
-
-    file_size = room.file_size
-    file_uid = room.file_uid
-    range_header = request.headers.get("Range")
-    start, end = 0, file_size - 1
-    status = 200
-
-    if range_header:
-        m = re.match(r"bytes=(\d+)-(\d*)", range_header)
-        if m:
-            start = int(m.group(1))
-            if m.group(2):
-                end = min(int(m.group(2)), file_size - 1)
-            if start >= file_size or start > end:
-                return web.Response(
-                    status=416, headers={"Content-Range": f"bytes */{file_size}"}
-                )
-            status = 206
-
-    content_length = end - start + 1
-    headers = {
-        "Content-Type": room.mime_type,
-        "Accept-Ranges": "bytes",
-        "Content-Length": str(content_length),
-        "Cache-Control": "private, max-age=3600",
-    }
-    if status == 206:
-        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
-
-    if request.method == "HEAD":
-        return web.Response(status=status, headers=headers)
-
-    response = web.StreamResponse(status=status, headers=headers)
-    await response.prepare(request)
-
-    first_chunk = start // CHUNK_SIZE
-    first_cut = start % CHUNK_SIZE
-    last_chunk = end // CHUNK_SIZE
-    last_cut = (end % CHUNK_SIZE) + 1
-    max_chunk = (file_size - 1) // CHUNK_SIZE
-
-    served = 0
-    try:
-        for idx in range(first_chunk, last_chunk + 1):
-            if served >= 1:
-                cache.prefetch_ahead(msg, file_uid, idx, max_chunk, source_ref=room.source_ref)
-
-            chunk = await cache.get_chunk(msg, file_uid, idx, source_ref=room.source_ref)
-            if not chunk:
-                break
-
-            if first_chunk == last_chunk:
-                data = chunk[first_cut:last_cut]
-            elif idx == first_chunk:
-                data = chunk[first_cut:]
-            elif idx == last_chunk:
-                data = chunk[:last_cut]
-            else:
-                data = chunk
-
-            if data:
-                await asyncio.wait_for(response.write(data), timeout=15.0)
-            served += 1
-    except (asyncio.TimeoutError, ConnectionError, BrokenPipeError, asyncio.CancelledError):
-        pass
-    except Exception as exc:
-        print(f"[VIDEO STREAM] {exc.__class__.__name__}: {exc}")
-
-    return response
+    if not room:
+        return web.Response(status=404, text="Movie not found")
+    path = room.playable_path()
+    if not path or not path.exists():
+        return web.Response(status=404, text="Movie not ready yet")
+    return web.FileResponse(
+        path=path,
+        headers={
+            "Content-Type": "video/mp4" if path.suffix.lower() != ".webm" else "video/webm",
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
 
 
 async def broadcast_room(
-    room: WatchRoom, payload: dict, *, exclude: web.WebSocketResponse | None = None
+    room: MovieRoom, payload: dict, *, exclude: web.WebSocketResponse | None = None
 ):
     raw = json.dumps(payload)
     dead = []
@@ -1025,7 +1501,6 @@ async def ws_handler(request: web.Request):
                 continue
 
             mtype = data.get("type")
-
             if mtype == "ping":
                 await ws.send_json(
                     {
@@ -1089,121 +1564,120 @@ async def ws_handler(request: web.Request):
     return ws
 
 
-# ================= ROOM CREATOR =================
-async def create_room_from_tg_message(target: Message) -> WatchRoom:
-    media = target.video or target.document
-    if not media or not media.file_size:
-        raise ValueError("Is message me koi valid MP4/MKV movie file nahi mili.")
-
-    put_cached_message(target.chat.id, target.id, target)
-    source_ref = (target.chat.id, target.id)
-    await cache.warmup(target, media, source_ref=source_ref)
-
-    title = getattr(media, "file_name", None) or (
-        target.caption.splitlines()[0] if target.caption else "Telegram Movie"
-    )
-    room_id = secrets.token_hex(4)
-    room = WatchRoom(
-        room_id=room_id,
-        title=title[:70],
-        size_str=format_size(media.file_size),
-        source_type="tg",
-        video_src=f"/video/{room_id}",
-        file_uid=media.file_unique_id,
-        file_size=media.file_size,
-        mime_type=browser_friendly_mime(title, getattr(media, "mime_type", None)),
-        source_ref=source_ref,
-    )
-    register_room(room)
-    return room
-
-
-def create_room_from_direct_url(url: str) -> WatchRoom:
-    clean_url = normalize_direct_url(url)
-    title = clean_url.split("/")[-1].split("?")[0] or "Direct Movie"
-    room_id = secrets.token_hex(4)
-    room = WatchRoom(
-        room_id=room_id,
-        title=title[:70],
-        size_str="Direct Stream",
-        source_type="http",
-        video_src=clean_url,
-    )
-    register_room(room)
-    return room
-
-
-def build_room_reply(room: WatchRoom) -> tuple[str, InlineKeyboardMarkup | None]:
+# ================= TELEGRAM BOT HELPERS & COMMANDS =================
+def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup | None]:
     base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
     link = f"{base}/room/{room.room_id}"
     text = (
-        "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʀᴏᴏᴍ ʀᴇᴀᴅʏ</b>\n"
+        "<b>▸ ᴍᴏᴠɪᴇ sᴀᴠᴇᴅ &amp; ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʀᴇᴀᴅʏ</b>\n"
         f"<blockquote>"
         f"<b>◈ Movie :</b> <code>{html.escape(room.title)}</code>\n"
-        f"<b>◈ Size :</b> <code>{room.size_str}</code>\n"
-        f"<b>◈ Room ID :</b> <code>{room.room_id}</code>\n"
-        f"<b>◈ Link :</b> <code>{html.escape(link)}</code>"
+        f"<b>◈ Size :</b> <code>{format_size(room.total_bytes)}</code>\n"
+        f"<b>◈ Status :</b> <code>{html.escape(room.status_text)}</code>\n"
+        f"<b>◈ Watch Link :</b> <code>{html.escape(link)}</code>"
         f"</blockquote>\n"
         "<i>Ye link apne dost ko bhej do — koi bhi aage/peeche ya pause karega toh dono ka ek saath hoga!</i>"
     )
     kb = (
-        InlineKeyboardMarkup([[InlineKeyboardButton("🎬 Open Watch Party", url=link)]])
-        if link.startswith("https://")
+        InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton("🎬 Open Watch Party", url=link)],
+                [InlineKeyboardButton("🌐 Open Website Library", url=base)],
+            ]
+        )
+        if base.startswith("https://")
         else None
     )
     return text, kb
 
 
-# ================= BOT COMMANDS =================
-@bot.on_message(filters.command(["start", "help"], prefixes=["/", "!"], case_sensitive=False))
+async def start_tg_save_job(target: Message, status_msg: Message):
+    media = target.video or target.document
+    if not media or not media.file_size:
+        raise ValueError("Is message me koi valid MP4/MKV movie file nahi mili.")
+
+    room_id = secrets.token_hex(4)
+    await ensure_disk_space(media.file_size, keep_room_id=room_id)
+    if free_disk_bytes() < media.file_size + (300 * 1024 * 1024):
+        raise ValueError(f"SSD par jagah kam hai (Free: {free_disk_gb()}). Website se purani movie delete karo.")
+
+    title = getattr(media, "file_name", None) or (
+        target.caption.splitlines()[0] if target.caption else "Telegram Movie.mp4"
+    )
+    ext = safe_ext(title)
+    room = MovieRoom(
+        room_id=room_id,
+        title=title[:70],
+        raw_path=STORAGE_DIR / f"{room_id}.raw{ext}",
+        total_bytes=media.file_size,
+        status="downloading",
+        status_text="Downloading from Telegram...",
+    )
+    rooms[room_id] = room
+    room.task = asyncio.create_task(download_tg_to_storage(room, target, notify_msg=status_msg))
+
+
+@bot.on_message(filters.command(["start", "help", "site", "web"], prefixes=["/", "!"], case_sensitive=False))
 async def start_command(_, message: Message):
+    base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
+    kb = (
+        InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Open Movie Upload Website", url=base)]])
+        if base.startswith("https://")
+        else None
+    )
     await message.reply(
-        "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʙᴏᴛ (2-ᴡᴀʏ sʏɴᴄ)</b>\n"
-        "<blockquote>"
-        "<b>◈ Direct Forward :</b> DM me koi bhi movie file forward karo — turant Watch Party link mil jayega\n"
-        "<b>◈ Link Se :</b> <code>/watch &lt;tg_channel_link_ya_direct_url&gt;</code>\n"
-        "<b>◈ Video Reply :</b> Kisi video par reply karke <code>/watch</code> likho\n"
-        "<b>◈ Active Rooms :</b> <code>/rooms</code>\n"
-        "<b>◈ System Info :</b> <code>/status</code> | <code>/restart</code>"
-        "</blockquote>\n"
-        "<i>Link khol kar dono dost saath me movie dekho — koi bhi seek ya pause karega toh dono ka sync rahega.</i>"
+        "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ᴡᴇʙsɪᴛᴇ + sᴛᴏʀᴀɢᴇ</b>\n"
+        f"<blockquote>"
+        f"<b>◈ Website :</b> <code>{html.escape(base)}</code>\n"
+        f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
+        f"<b>◈ Direct Upload :</b> Website kholo -> Phone/PC se movie upload karo -> Storage me save hote hi Watch Together link milega\n"
+        f"<b>◈ Telegram Se :</b> DM me movie forward karo ya <code>/watch &lt;link&gt;</code> bhejo\n"
+        f"<b>◈ Commands :</b> <code>/site</code> | <code>/rooms</code> | <code>/status</code> | <code>/restart</code>"
+        f"</blockquote>",
+        reply_markup=kb,
     )
 
 
 @bot.on_message(filters.command(["watch", "play"], prefixes=["/", "!"], case_sensitive=False))
 async def watch_command(_, message: Message):
     if not public_url:
-        return await message.reply(
-            "<blockquote><code>Public tunnel abhi start ho raha hai, 5 second baad dubara try karo.</code></blockquote>"
-        )
+        return await message.reply("<blockquote><code>Website tunnel start ho raha hai, 5s baad try karo.</code></blockquote>")
 
-    status_msg = await message.reply(
-        "<blockquote><code>Watch Party room bana raha hoon...</code></blockquote>"
-    )
+    status_msg = await message.reply("<blockquote><code>Storage me save karna start kar raha hoon...</code></blockquote>")
     try:
         if len(message.command) < 2:
             reply = message.reply_to_message
             if reply and (reply.video or reply.document):
-                room = await create_room_from_tg_message(reply)
+                await start_tg_save_job(reply, status_msg)
             else:
                 return await status_msg.edit(
-                    "<blockquote><code>Usage:\n/watch https://t.me/channel/123\nya /watch https://direct-video-link.mp4\nya kisi movie par reply karke /watch likho.</code></blockquote>"
+                    "<blockquote><code>Usage:\n/watch https://t.me/channel/123\nya /watch https://direct-link.mp4\nya video par reply karke /watch likho.</code></blockquote>"
                 )
         else:
             raw_link = message.command[1].strip()
             ch_id, msg_id = parse_tg_link(raw_link)
             if ch_id:
-                target = await get_cached_message(ch_id, msg_id)
-                if not target:
+                target = await asyncio.wait_for(bot.get_messages(ch_id, msg_id), timeout=15.0)
+                if not target or target.empty:
                     raise ValueError("Post nahi mili ya bot channel me Admin nahi hai.")
-                room = await create_room_from_tg_message(target)
+                await start_tg_save_job(target, status_msg)
             elif raw_link.startswith(("http://", "https://")):
-                room = create_room_from_direct_url(raw_link)
+                clean_url = normalize_direct_url(raw_link)
+                title = clean_url.split("/")[-1].split("?")[0] or "Direct Movie.mp4"
+                room_id = secrets.token_hex(4)
+                room = MovieRoom(
+                    room_id=room_id,
+                    title=title[:70],
+                    raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}",
+                    status="downloading",
+                    status_text="Downloading URL...",
+                )
+                rooms[room_id] = room
+                room.task = asyncio.create_task(
+                    download_http_to_storage(room, clean_url, notify_msg=status_msg)
+                )
             else:
-                raise ValueError("Sahi Telegram channel link ya direct HTTP video URL do.")
-
-        text, kb = build_room_reply(room)
-        await status_msg.edit(text, reply_markup=kb)
+                raise ValueError("Sahi Telegram channel link ya direct HTTP URL do.")
     except Exception as e:
         await status_msg.edit(
             f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(str(e) or e.__class__.__name__)}</code></blockquote>"
@@ -1212,18 +1686,11 @@ async def watch_command(_, message: Message):
 
 @bot.on_message(filters.private & (filters.video | filters.document))
 async def dm_file_handler(_, message: Message):
-    """DM me seedha movie bhejne/forward karne par bina command ke Watch Party link ban jayega."""
     if not public_url:
-        return await message.reply(
-            "<blockquote><code>Public tunnel ready ho raha hai, 5 second baad dubara forward karo.</code></blockquote>"
-        )
-    status_msg = await message.reply(
-        "<blockquote><code>Movie receive ho gayi • Watch Party link bana raha hoon...</code></blockquote>"
-    )
+        return await message.reply("<blockquote><code>Website tunnel ready ho raha hai, 5s baad forward karo.</code></blockquote>")
+    status_msg = await message.reply("<blockquote><code>Movie receive ho gayi • SSD storage me save kar raha hoon...</code></blockquote>")
     try:
-        room = await create_room_from_tg_message(message)
-        text, kb = build_room_reply(room)
-        await status_msg.edit(text, reply_markup=kb)
+        await start_tg_save_job(message, status_msg)
     except Exception as e:
         await status_msg.edit(
             f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(str(e) or e.__class__.__name__)}</code></blockquote>"
@@ -1233,32 +1700,24 @@ async def dm_file_handler(_, message: Message):
 @bot.on_message(filters.command("rooms", prefixes=["/", "!"], case_sensitive=False))
 async def rooms_command(_, message: Message):
     if not rooms:
-        return await message.reply(
-            "<blockquote><code>Abhi koi active Watch Party room nahi hai.</code></blockquote>"
-        )
+        return await message.reply("<blockquote><code>Storage me abhi koi movie nahi hai. /site se upload karo!</code></blockquote>")
     base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
     lines = []
     for idx, r in enumerate(rooms.values(), 1):
         lines.append(
-            f"<b>{idx}.</b> <code>{html.escape(r.title[:35])}</code> ({len(r.clients)} online)\n"
+            f"<b>{idx}.</b> <code>{html.escape(r.title[:35])}</code> [{r.status_text}]\n"
             f"   └ <code>{base}/room/{r.room_id}</code>"
         )
-    await message.reply(
-        "<b>▸ ᴀᴄᴛɪᴠᴇ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
-    )
+    await message.reply("<b>▸ sᴀᴠᴇᴅ ᴍᴏᴠɪᴇs &amp; ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>")
 
 
-@bot.on_message(filters.command("clearrooms", prefixes=["/", "!"], case_sensitive=False))
-async def clearrooms_command(_, message: Message):
+@bot.on_message(filters.command("clearall", prefixes=["/", "!"], case_sensitive=False))
+async def clearall_command(_, message: Message):
     if not is_owner(message.from_user.id if message.from_user else None):
         return await message.reply("<blockquote><code>Sirf Bot Owner use kar sakta hai.</code></blockquote>")
-    for r in list(rooms.values()):
-        for ws in list(r.clients.keys()):
-            with suppress(Exception):
-                await ws.close()
-        cache.clear_file(r.file_uid)
-    rooms.clear()
-    await message.reply("<blockquote><code>Sabhi Watch Party rooms aur cache clear ho gaye.</code></blockquote>")
+    for rid in list(rooms.keys()):
+        await delete_room(rid)
+    await message.reply("<blockquote><code>Website storage ki sabhi movies delete kar di gayi hain.</code></blockquote>")
 
 
 @bot.on_message(filters.command("status", prefixes=["/", "!"], case_sensitive=False))
@@ -1269,10 +1728,10 @@ async def status_command(_, message: Message):
         "<b>▸ sʏsᴛᴇᴍ sᴛᴀᴛᴜs</b>\n"
         f"<blockquote>"
         f"<b>◈ Uptime :</b> <code>{uptime}</code>\n"
-        f"<b>◈ Public URL :</b> <code>{html.escape(public_url or 'Starting...')}</code>\n"
-        f"<b>◈ Active Rooms :</b> <code>{len(rooms)}</code>\n"
-        f"<b>◈ Total Viewers :</b> <code>{viewers}</code>\n"
-        f"<b>◈ RAM Cache :</b> <code>{len(cache.ram)}/{MAX_RAM_CHUNKS} MiB</code>\n"
+        f"<b>◈ Website :</b> <code>{html.escape(public_url or 'Starting...')}</code>\n"
+        f"<b>◈ Saved Movies :</b> <code>{len(rooms)}</code>\n"
+        f"<b>◈ Watching Now :</b> <code>{viewers}</code>\n"
+        f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
         f"<b>◈ GH Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>"
         f"</blockquote>"
     )
@@ -1284,18 +1743,25 @@ async def restart_command(_, message: Message):
         return await message.reply("<blockquote><code>Sirf Bot Owner /restart use kar sakta hai.</code></blockquote>")
     await message.reply(
         "<b>▸ ᴄᴜʀʀᴇɴᴛ ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n"
-        "<blockquote><code>Auto-restart 15-30s me naya Watch Party bot online le aayega.</code></blockquote>"
+        "<blockquote><code>Auto-restart 15-30s me naya website + bot online le aayega.</code></blockquote>"
     )
     asyncio.create_task(trigger_action_stop(1.2))
 
 
 # ================= STARTUP =================
 async def start_web_server() -> web.AppRunner:
-    app = web.Application()
-    app.router.add_get("/", health_handler)
+    app = web.Application(client_max_size=UPLOAD_CHUNK_MAX_MB * 1024 * 1024)
+    app.router.add_get("/", home_page_handler)
     app.router.add_get("/room/{room_id}", room_page_handler)
-    app.router.add_get("/video/{room_id}", video_stream_handler)
+    app.router.add_get("/media/{room_id}", media_file_handler)
     app.router.add_get("/ws/{room_id}", ws_handler)
+    app.router.add_get("/api/rooms", api_list_rooms)
+    app.router.add_delete("/api/rooms/{room_id}", api_delete_room)
+    app.router.add_post("/api/upload/init", api_upload_init)
+    app.router.add_post("/api/upload/chunk/{room_id}", api_upload_chunk)
+    app.router.add_post("/api/upload/finish/{room_id}", api_upload_finish)
+    app.router.add_post("/api/import_url", api_import_url)
+
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", SERVER_PORT)
@@ -1305,10 +1771,11 @@ async def start_web_server() -> web.AppRunner:
 
 async def register_commands():
     cmds = [
-        BotCommand("watch", "Telegram link, direct URL ya video reply se Watch Party link banayein"),
-        BotCommand("rooms", "Active Watch Party rooms aur unke links dekhein"),
-        BotCommand("clearrooms", "Sabhi rooms aur cache clear karein"),
-        BotCommand("status", "Bot uptime, tunnel URL aur viewers dekhein"),
+        BotCommand("site", "Movie Upload Website link kholein"),
+        BotCommand("watch", "Telegram link ya direct URL ko storage me save karke room banayein"),
+        BotCommand("rooms", "Saved movies aur unke Watch Party links dekhein"),
+        BotCommand("clearall", "Website storage ki sabhi movies delete karein"),
+        BotCommand("status", "Uptime, website URL aur free SSD dekhein"),
         BotCommand("restart", "Current Action band karke auto-restart karein"),
         BotCommand("help", "Usage guide dekhein"),
     ]
@@ -1317,43 +1784,51 @@ async def register_commands():
 
 
 async def main():
-    cache.reset_dir()
+    shutil.rmtree(STORAGE_DIR, ignore_errors=True)
+    STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         with suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop_event.set)
 
     runner = await start_web_server()
-    print(f"Watch Party server listening on 0.0.0.0:{SERVER_PORT}")
+    print(f"Watch Party Website listening on 0.0.0.0:{SERVER_PORT}")
 
     await start_tunnel_manager()
 
     await bot.start()
     await register_commands()
     me = await bot.get_me()
-    print(f"Bot online: @{me.username} | Tunnel: {public_url}")
+    print(f"Bot online: @{me.username} | Website: {public_url}")
 
     if OWNER_ID:
+        kb = (
+            InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🌐 Open Movie Upload Website", url=public_url)]]
+            )
+            if public_url.startswith("https://")
+            else None
+        )
         with suppress(Exception):
             await bot.send_message(
                 OWNER_ID,
-                "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʙᴏᴛ ᴏɴʟɪɴᴇ</b>\n"
+                "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ᴡᴇʙsɪᴛᴇ ᴏɴʟɪɴᴇ</b>\n"
                 f"<blockquote>"
                 f"<b>◈ Bot :</b> <code>@{me.username}</code>\n"
-                f"<b>◈ URL :</b> <code>{html.escape(public_url or 'Local')}</code>\n"
+                f"<b>◈ Website :</b> <code>{html.escape(public_url or 'Local')}</code>\n"
+                f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
                 f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>"
                 f"</blockquote>\n"
-                "<i>DM me seedha koi movie forward karo ya /watch &lt;link&gt; bhejo!</i>",
+                "<i>Website khol kar movie upload karo ya yahan DM me forward kar do!</i>",
+                reply_markup=kb,
             )
 
     try:
         await stop_event.wait()
     finally:
         print("Shutting down cleanly...")
-        for r in list(rooms.values()):
-            for ws in list(r.clients.keys()):
-                with suppress(Exception):
-                    await ws.close()
+        for rid in list(rooms.keys()):
+            await delete_room(rid)
         if tunnel_task and not tunnel_task.done():
             tunnel_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -1361,7 +1836,7 @@ async def main():
         if tunnel_proc and tunnel_proc.returncode is None:
             with suppress(ProcessLookupError):
                 tunnel_proc.terminate()
-        shutil.rmtree(DISK_CACHE_DIR, ignore_errors=True)
+        shutil.rmtree(STORAGE_DIR, ignore_errors=True)
         await runner.cleanup()
         with suppress(Exception):
             await bot.stop()
