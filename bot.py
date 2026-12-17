@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import html
 import json
 import os
@@ -27,7 +28,6 @@ asyncio.set_event_loop(loop)
 import aiohttp
 from aiohttp import web
 from pyrogram import Client, enums, filters
-from pyrogram.errors import FloodWait
 from pyrogram.types import (
     BotCommand,
     InlineKeyboardButton,
@@ -40,21 +40,29 @@ API_ID = 37314366
 API_HASH = "bd4c934697e7e91942ac911a5a287b46"
 BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
 
-# Bot Owner ID (/restart & /clearall sirf is ID par chalega)
+# Bot Owner ID (/restart, /setdomain & /clearall sirf is ID par chalega)
 OWNER_ID = 9199947957
 
-STATIC_PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+# Apna Vercel domain yahan daal do (e.g. "https://movievcbot.vercel.app") — /setdomain se bhi badal sakte ho
+VERCEL_DOMAIN = os.environ.get("VERCEL_DOMAIN", "").strip().rstrip("/")
+
+# GitHub Actions env (auto-injected — vercel.json update karne ke liye)
+GH_TOKEN = (os.environ.get("GH_PAT") or os.environ.get("GITHUB_TOKEN") or "").strip()
+GH_REPO = os.environ.get("GITHUB_REPOSITORY", "").strip()
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
+GH_REF = os.environ.get("GITHUB_REF_NAME", "main").strip()
 
 SERVER_PORT = int(os.environ.get("PORT", "8080"))
 STORAGE_DIR = Path("/tmp/wp_storage")
 MIN_FREE_DISK_MB = 800          # SSD 800 MB se kam bache toh sabse purani unused movie auto-delete
-UPLOAD_CHUNK_MAX_MB = 30        # Per-chunk HTTP cap (browser 20 MB chunks bhejega -> Cloudflare safe)
+UPLOAD_CHUNK_LIMIT_MB = 6       # Browser 3 MB chunks bhejega (Vercel 4.5 MB limit safe)
+STREAM_RANGE_CAP = 4 * 1024 * 1024  # 4 MB per HTTP 206 chunk (Vercel proxy timeout-proof)
 CHUNK_TIMEOUT = 20.0
+VIEWER_TTL_SEC = 16.0           # 16s tak poll na aaye toh viewer offline mark hoga
 # ==========================================
 
 bot = Client(
-    "watch_party_web",
+    "watch_party_backend",
     api_id=API_ID,
     api_hash=API_HASH.strip(),
     bot_token=BOT_TOKEN.strip(),
@@ -65,7 +73,8 @@ bot = Client(
 
 BOOT_TIME = time.monotonic()
 stop_event = asyncio.Event()
-public_url: str = STATIC_PUBLIC_URL
+vercel_domain: str = VERCEL_DOMAIN
+tunnel_url: str = ""
 tunnel_proc: asyncio.subprocess.Process | None = None
 tunnel_task: asyncio.Task | None = None
 
@@ -83,21 +92,42 @@ class MovieRoom:
     status_text: str = "Starting..."
     created_at: float = field(default_factory=time.monotonic)
     task: asyncio.Task | None = None
-    # 2-Way Watch Party Sync State
+    # 2-Way HTTP Sync State (Vercel-proof, no WebSocket needed)
     playing: bool = False
     position: float = 0.0
     updated_at: float = field(default_factory=time.monotonic)
     rate: float = 1.0
     seq: int = 0
-    clients: dict[web.WebSocketResponse, dict] = field(default_factory=dict)
+    last_action: str = ""
+    last_actor: str = ""
+    last_sender: str = ""
+    viewers: dict[str, dict] = field(default_factory=dict)   # cid -> {name, seen}
+    chat_history: list[dict] = field(default_factory=list)
+    msg_seq: int = 0
 
     def live_position(self) -> float:
         if self.playing:
             return max(0.0, self.position + (time.monotonic() - self.updated_at) * self.rate)
         return max(0.0, self.position)
 
+    def prune_viewers(self):
+        now = time.monotonic()
+        stale = [cid for cid, v in self.viewers.items() if (now - v["seen"]) > VIEWER_TTL_SEC]
+        for cid in stale:
+            name = self.viewers.pop(cid)["name"]
+            self.add_chat("", f"{name} left", is_sys=True)
+
     def viewer_names(self) -> list[str]:
-        return [info["name"] for info in self.clients.values()]
+        self.prune_viewers()
+        return [v["name"] for v in self.viewers.values()]
+
+    def add_chat(self, name: str, text: str, is_sys: bool = False):
+        self.msg_seq += 1
+        self.chat_history.append(
+            {"id": self.msg_seq, "name": name, "text": text, "sys": is_sys}
+        )
+        if len(self.chat_history) > 80:
+            del self.chat_history[:-80]
 
     def playable_path(self) -> Path | None:
         if self.ready_path and self.ready_path.exists():
@@ -116,6 +146,7 @@ class MovieRoom:
     def to_dict(self) -> dict:
         p = self.playable_path()
         size_b = p.stat().st_size if p and p.exists() else (self.total_bytes or self.done_bytes)
+        self.prune_viewers()
         return {
             "room_id": self.room_id,
             "title": self.title,
@@ -123,7 +154,7 @@ class MovieRoom:
             "status_text": self.status_text,
             "progress": round(self.progress_pct(), 1),
             "size_str": format_size(size_b),
-            "viewers": len(self.clients),
+            "viewers": len(self.viewers),
         }
 
 
@@ -133,6 +164,10 @@ rooms: OrderedDict[str, MovieRoom] = OrderedDict()
 # ================= HELPERS =================
 def is_owner(user_id: int | None) -> bool:
     return OWNER_ID is None or user_id == OWNER_ID
+
+
+def get_public_base() -> str:
+    return vercel_domain or tunnel_url or f"http://127.0.0.1:{SERVER_PORT}"
 
 
 def parse_tg_link(url: str):
@@ -195,9 +230,6 @@ async def delete_room(room_id: str) -> bool:
         room.task.cancel()
         with suppress(asyncio.CancelledError):
             await room.task
-    for ws in list(room.clients.keys()):
-        with suppress(Exception):
-            await ws.close()
     for p in (room.raw_path, room.ready_path):
         if p:
             with suppress(FileNotFoundError, OSError):
@@ -212,16 +244,17 @@ async def ensure_disk_space(needed_bytes: int, keep_room_id: str | None = None):
     min_free = (MIN_FREE_DISK_MB * 1024 * 1024) + max(0, needed_bytes)
     if free_disk_bytes() >= min_free:
         return
-    # Sabse purane room jisme abhi koi viewer nahi hai unhe hatao
     for rid in list(rooms.keys()):
         if free_disk_bytes() >= min_free:
             break
         if rid == keep_room_id:
             continue
         r = rooms.get(rid)
-        if r and len(r.clients) == 0 and r.status in ("ready", "error"):
-            print(f"[STORAGE] Auto-removing old movie {rid} to free SSD space")
-            await delete_room(rid)
+        if r:
+            r.prune_viewers()
+            if len(r.viewers) == 0 and r.status in ("ready", "error"):
+                print(f"[STORAGE] Auto-removing old movie {rid} to free SSD space")
+                await delete_room(rid)
 
 
 async def trigger_action_stop(delay: float = 1.2):
@@ -230,6 +263,59 @@ async def trigger_action_stop(delay: float = 1.2):
     guard.daemon = True
     guard.start()
     stop_event.set()
+
+
+# ================= AUTO UPDATE VERCEL.JSON ON GITHUB =================
+async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
+    """
+    Naya tunnel URL milte hi GitHub repo ki vercel.json update kar deta hai.
+    Vercel 5-8s me auto-deploy hokar naye GitHub Actions backend se connect ho jata hai!
+    """
+    if not GH_TOKEN or not GH_REPO or not new_tunnel_url.startswith("https://"):
+        print("[VERCEL] GH_TOKEN/GH_REPO missing -> skipping vercel.json auto-update")
+        return False
+
+    api_url = f"https://api.github.com/repos/{GH_REPO}/contents/vercel.json"
+    headers = {
+        "Authorization": f"Bearer {GH_TOKEN}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    config_obj = {
+        "rewrites": [
+            {"source": "/(.*)", "destination": f"{new_tunnel_url.rstrip('/')}/$1"}
+        ]
+    }
+    raw_bytes = (json.dumps(config_obj, indent=2) + "\n").encode("utf-8")
+    encoded = base64.b64encode(raw_bytes).decode("ascii")
+
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            sha = None
+            async with session.get(api_url, headers=headers, params={"ref": GH_REF}) as resp:
+                if resp.status == 200:
+                    info = await resp.json()
+                    sha = info.get("sha")
+
+            payload = {
+                "message": "Update live backend tunnel route",
+                "content": encoded,
+                "branch": GH_REF or "main",
+            }
+            if sha:
+                payload["sha"] = sha
+
+            async with session.put(api_url, headers=headers, json=payload) as resp:
+                if resp.status in (200, 201):
+                    print(f"[VERCEL] vercel.json updated -> {new_tunnel_url}")
+                    return True
+                body = await resp.text()
+                print(f"[VERCEL] Update failed ({resp.status}): {body[:160]}")
+                return False
+    except Exception as exc:
+        print(f"[VERCEL] Update error: {exc}")
+        return False
 
 
 # ================= AUTO BROWSER-SAFE MP4 OPTIMIZER =================
@@ -267,12 +353,6 @@ async def probe_codecs(path: Path) -> tuple[str, str, str]:
 
 
 async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = None):
-    """
-    Browser playback fix:
-    - MP4 + H.264 + AAC -> turant Ready (0 sec!)
-    - MKV / AC3 / EAC3 + H.264 -> ~10-15 sec lossless video copy + AAC + faststart MP4
-    - HEVC (x265) -> ultrafast H.264 + AAC + faststart MP4 (taaki kisi phone par black screen na aaye)
-    """
     try:
         if not room.raw_path.exists():
             room.status = "error"
@@ -287,7 +367,6 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         is_h264 = v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p", "")
         is_browser_audio = a_codec in ("aac", "mp3", "")
 
-        # Already 100% browser-compatible MP4
         if ext in (".mp4", ".m4v") and is_h264 and is_browser_audio:
             room.ready_path = room.raw_path
             room.status = "ready"
@@ -296,7 +375,6 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         else:
             raw_size = room.raw_path.stat().st_size
             if free_disk_bytes() < raw_size + (400 * 1024 * 1024):
-                # Agar temp copy ke liye space nahi -> raw file hi serve karo
                 room.ready_path = room.raw_path
                 room.status = "ready"
                 room.status_text = "Ready (Original File)"
@@ -480,22 +558,17 @@ async def download_http_to_storage(room: MovieRoom, url: str, notify_msg: Messag
                 )
 
 
-# ================= CLOUDFLARE QUICK TUNNEL =================
+# ================= CLOUDFLARE TUNNEL + AUTO VERCEL ROUTE PUSH =================
 async def start_tunnel_manager():
-    global public_url, tunnel_proc, tunnel_task
-    if STATIC_PUBLIC_URL:
-        public_url = STATIC_PUBLIC_URL
-        print(f"[TUNNEL] Static PUBLIC_URL: {public_url}")
-        return
-
+    global tunnel_url, tunnel_proc, tunnel_task
     if not shutil.which("cloudflared"):
-        print("[TUNNEL] cloudflared not found! Local URL only.")
+        print("[TUNNEL] cloudflared not found! Local only.")
         return
 
     ready_event = asyncio.Event()
 
     async def _run_tunnel():
-        global public_url, tunnel_proc
+        global tunnel_url, tunnel_proc
         while not stop_event.is_set():
             proc = await asyncio.create_subprocess_exec(
                 "cloudflared", "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{SERVER_PORT}",
@@ -512,8 +585,11 @@ async def start_tunnel_manager():
                     text = line.decode("utf-8", errors="ignore").strip()
                     m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", text)
                     if m:
-                        public_url = m.group(0)
-                        print(f"[TUNNEL] Live Website URL: {public_url}")
+                        new_url = m.group(0)
+                        if new_url != tunnel_url:
+                            tunnel_url = new_url
+                            print(f"[TUNNEL] Backend tunnel ready: {tunnel_url}")
+                            await push_vercel_rewrite(tunnel_url)
                         ready_event.set()
             except asyncio.CancelledError:
                 with suppress(ProcessLookupError):
@@ -528,16 +604,16 @@ async def start_tunnel_manager():
 
     tunnel_task = asyncio.create_task(_run_tunnel())
     with suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(ready_event.wait(), timeout=20.0)
+        await asyncio.wait_for(ready_event.wait(), timeout=25.0)
 
 
-# ================= WEBSITE HTML: HOME (UPLOAD + STORAGE LIBRARY) =================
+# ================= WEBSITE HTML: HOME (3MB CHUNKED UPLOAD + STORAGE LIBRARY) =================
 HOME_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Watch Party • Movie Storage</title>
+<title>Watch Party • Cloud Storage</title>
 <style>
   :root {
     --bg: #050505;
@@ -545,8 +621,6 @@ HOME_HTML = r"""<!DOCTYPE html>
     --border: rgba(255, 255, 255, 0.1);
     --accent: #7c5cff;
     --accent2: #2dd4ff;
-    --ok: #22c55e;
-    --danger: #ef4444;
     --text: #f4f4f8;
     --muted: #9a9ab0;
   }
@@ -554,7 +628,7 @@ HOME_HTML = r"""<!DOCTYPE html>
   body { background: var(--bg); color: var(--text); min-height: 100dvh; padding-bottom: 40px; }
   header {
     padding: 16px 20px; border-bottom: 1px solid var(--border);
-    background: rgba(10,10,15,0.9); backdrop-filter: blur(12px);
+    background: rgba(10,10,15,0.92); backdrop-filter: blur(12px);
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
     position: sticky; top: 0; z-index: 20;
   }
@@ -621,10 +695,10 @@ HOME_HTML = r"""<!DOCTYPE html>
 
   <div class="wrap">
     <section class="card">
-      <h2>1. Phone / PC Se Movie Upload Karo (Storage Me Save Hogi)</h2>
+      <h2>1. Movie Storage Me Daalo (Upload / URL / Telegram DM)</h2>
       <label class="dropzone" for="fileInput" id="dropzone">
-        <p><b>Tap karke Movie select karo</b> (MP4 / MKV / MOV)</p>
-        <small>Chunked upload (20 MB parts) • Auto browser-safe MP4 fix • Koi size block nahi</small>
+        <p><b>Tap karke Phone/PC se Movie upload karo</b> (MP4 / MKV / MOV)</p>
+        <small>3 MB smart chunks (Vercel proxy safe) • Auto browser-safe MP4 fix</small>
       </label>
       <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.mov,.webm" />
 
@@ -659,7 +733,7 @@ HOME_HTML = r"""<!DOCTYPE html>
 
 <script>
 (() => {
-  const CHUNK_SIZE = 20 * 1024 * 1024; // 20 MB per request (Cloudflare 100MB limit safe)
+  const CHUNK_SIZE = 3 * 1024 * 1024; // 3 MB per chunk -> Vercel 4.5MB payload limit safe!
   const fileInput = document.getElementById("fileInput");
   const uploadProg = document.getElementById("uploadProg");
   const upName = document.getElementById("upName");
@@ -718,7 +792,7 @@ HOME_HTML = r"""<!DOCTYPE html>
         const slice = file.slice(offset, end);
 
         let sent = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 4; attempt++) {
           try {
             await sendChunk(`/api/upload/chunk/${room_id}?offset=${offset}`, slice, (loaded) => {
               const totalDone = offset + loaded;
@@ -733,8 +807,8 @@ HOME_HTML = r"""<!DOCTYPE html>
             sent = true;
             break;
           } catch (err) {
-            if (attempt === 3) throw err;
-            await new Promise((r) => setTimeout(r, 1500));
+            if (attempt === 4) throw err;
+            await new Promise((r) => setTimeout(r, 1200));
           }
         }
         if (!sent) throw new Error("Chunk upload failed");
@@ -787,13 +861,13 @@ HOME_HTML = r"""<!DOCTYPE html>
 
   async function loadRooms() {
     try {
-      const res = await fetch("/api/rooms");
+      const res = await fetch("/api/rooms", { cache: "no-store" });
       const data = await res.json();
       diskBadge.textContent = `Free SSD: ${data.free_disk}`;
       const list = data.rooms || [];
 
       if (!list.length) {
-        movieList.innerHTML = `<div class="empty">Abhi storage khaali hai. Upar se movie upload karo ya Telegram bot me forward karo!</div>`;
+        movieList.innerHTML = `<div class="empty">Abhi storage khaali hai. Upar se movie upload karo ya Telegram bot DM me forward kar do!</div>`;
         return;
       }
 
@@ -868,7 +942,7 @@ HOME_HTML = r"""<!DOCTYPE html>
 """
 
 
-# ================= WEBSITE HTML: 2-WAY SYNC WATCH PARTY PLAYER =================
+# ================= WEBSITE HTML: VERCEL-PROOF 2-WAY HTTP SYNC PLAYER =================
 PLAYER_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -890,7 +964,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   header {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 12px 16px; border-bottom: 1px solid var(--border);
-    background: rgba(10, 10, 14, 0.9); backdrop-filter: blur(12px);
+    background: rgba(10, 10, 14, 0.92); backdrop-filter: blur(12px);
     position: sticky; top: 0; z-index: 20;
   }
   .title-wrap { min-width: 0; }
@@ -1046,13 +1120,14 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   const joinBtn = document.getElementById("joinBtn");
   const togglePlayBtn = document.getElementById("togglePlayBtn");
 
-  let ws = null;
-  let myId = null;
+  const myCid = Math.random().toString(36).slice(2, 10);
   let myName = localStorage.getItem("wp_name") || "";
   let joined = false;
+  let lastSeq = -1;
+  let lastMsgId = 0;
   let suppressUntil = 0;
   let seekDebounce = null;
-  let latestRoomState = null;
+  let polling = false;
   let toastTimer = null;
 
   nameInput.value = myName;
@@ -1100,7 +1175,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     });
   }
 
-  function suppress(ms = 900) {
+  function suppress(ms = 1100) {
     suppressUntil = Math.max(suppressUntil, Date.now() + ms);
   }
 
@@ -1108,96 +1183,121 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     return Date.now() < suppressUntil;
   }
 
-  function applyRoomState(state, reasonText = "") {
-    latestRoomState = state;
+  function applyState(st, reasonText = "") {
     if (!joined) return;
-    suppress(1100);
-
-    const targetPos = Math.max(0, Number(state.position) || 0);
-    if (Math.abs((video.currentTime || 0) - targetPos) > 0.6) {
+    suppress(1200);
+    const targetPos = Math.max(0, Number(st.position) || 0);
+    if (Math.abs((video.currentTime || 0) - targetPos) > 0.7) {
       try { video.currentTime = targetPos; } catch (_) {}
     }
-
-    if (state.playing) {
-      if (video.paused) {
-        video.play().catch(() => showToast("Play button dabao"));
-      }
+    if (st.playing) {
+      if (video.paused) video.play().catch(() => showToast("Play button dabao"));
     } else {
       if (!video.paused) video.pause();
     }
-
+    togglePlayBtn.textContent = st.playing ? "Pause" : "Play";
     if (reasonText) showToast(reasonText);
   }
 
-  function sendMsg(obj) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
+  function handleSyncData(data, forceApply = false) {
+    connDot.classList.add("on");
+    connText.textContent = "Synced Live";
+    renderViewers(data.viewers || []);
+
+    (data.messages || []).forEach((m) => {
+      if (m.id > lastMsgId) {
+        lastMsgId = m.id;
+        addChat(m.name, m.text, m.sys);
+      }
+    });
+
+    if (forceApply) {
+      lastSeq = data.seq;
+      applyState(data, `Synced at ${fmtTime(data.position)}`);
+      return;
+    }
+
+    if (data.seq > lastSeq) {
+      lastSeq = data.seq;
+      if (data.last_sender !== myCid) {
+        let label = "";
+        if (data.last_action === "play") label = `${data.last_actor} ne Play kiya (${fmtTime(data.position)})`;
+        else if (data.last_action === "pause") label = `${data.last_actor} ne Pause kiya (${fmtTime(data.position)})`;
+        else if (data.last_action === "seek") label = `${data.last_actor} ne ${fmtTime(data.position)} par seek kiya`;
+        applyState(data, label);
+      }
+      return;
+    }
+
+    // Auto drift guard
+    if (!isSuppressed() && !video.seeking && video.readyState >= 2) {
+      const drift = Math.abs((video.currentTime || 0) - data.position);
+      const mismatch = data.playing ? video.paused : !video.paused;
+      if (drift > 1.8 || mismatch) {
+        applyState(data);
+      }
     }
   }
 
-  function connectWS() {
-    const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    const nameParam = encodeURIComponent(myName || "Guest");
-    ws = new WebSocket(`${proto}//${location.host}/ws/${ROOM_ID}?name=${nameParam}`);
-
-    ws.onopen = () => {
-      connDot.classList.add("on");
-      connText.textContent = "Synced Live";
-    };
-
-    ws.onclose = () => {
+  async function postAction(action, extra = {}) {
+    try {
+      const res = await fetch(`/api/sync/${ROOM_ID}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cid: myCid, name: myName, action, since: lastMsgId, ...extra }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (action === "play" || action === "pause" || action === "seek") {
+        lastSeq = Math.max(lastSeq, data.seq);
+      }
+      return data;
+    } catch (_) {
       connDot.classList.remove("on");
       connText.textContent = "Reconnecting...";
-      setTimeout(connectWS, 2000);
-    };
+      return null;
+    }
+  }
 
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === "init") {
-        myId = msg.client_id;
-        renderViewers(msg.viewers || []);
-        applyRoomState(msg, `Synced at ${fmtTime(msg.position)}`);
-      } else if (msg.type === "viewers") {
-        renderViewers(msg.viewers || []);
-        if (msg.note) addChat("", msg.note, true);
-      } else if (msg.type === "sync") {
-        if (msg.sender_id === myId) return;
-        let label = "";
-        if (msg.action === "play") label = `${msg.actor} ne Play kiya (${fmtTime(msg.position)})`;
-        else if (msg.action === "pause") label = `${msg.actor} ne Pause kiya (${fmtTime(msg.position)})`;
-        else if (msg.action === "seek") label = `${msg.actor} ne ${fmtTime(msg.position)} par seek kiya`;
-        applyRoomState(msg, label);
-      } else if (msg.type === "pong") {
-        if (!joined || isSuppressed() || video.seeking) return;
-        const drift = Math.abs((video.currentTime || 0) - msg.position);
-        const stateMismatch = msg.playing ? video.paused : !video.paused;
-        if (drift > 1.5 || stateMismatch) {
-          applyRoomState(msg);
-        }
-      } else if (msg.type === "chat") {
-        addChat(msg.name, msg.text, false);
+  async function pollLoop() {
+    if (!joined || polling) return;
+    polling = true;
+    try {
+      const q = new URLSearchParams({ cid: myCid, name: myName, since: String(lastMsgId) });
+      const res = await fetch(`/api/sync/${ROOM_ID}?${q.toString()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        handleSyncData(data, false);
+      } else {
+        connDot.classList.remove("on");
+        connText.textContent = "Reconnecting...";
       }
-    };
+    } catch (_) {
+      connDot.classList.remove("on");
+      connText.textContent = "Reconnecting...";
+    } finally {
+      polling = false;
+    }
   }
 
   video.addEventListener("play", () => {
     togglePlayBtn.textContent = "Pause";
     if (!joined || isSuppressed()) return;
-    sendMsg({ type: "play", position: video.currentTime });
+    postAction("play", { position: video.currentTime });
   });
 
   video.addEventListener("pause", () => {
     togglePlayBtn.textContent = "Play";
     if (!joined || isSuppressed() || video.seeking) return;
-    sendMsg({ type: "pause", position: video.currentTime });
+    postAction("pause", { position: video.currentTime });
   });
 
   video.addEventListener("seeked", () => {
     if (!joined || isSuppressed()) return;
     clearTimeout(seekDebounce);
     seekDebounce = setTimeout(() => {
-      sendMsg({ type: "seek", position: video.currentTime, playing: !video.paused });
-    }, 100);
+      postAction("seek", { position: video.currentTime, playing: !video.paused });
+    }, 120);
   });
 
   video.addEventListener("timeupdate", () => {
@@ -1208,9 +1308,9 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     btn.addEventListener("click", () => {
       const delta = Number(btn.dataset.jump);
       const next = Math.max(0, Math.min(video.duration || 1e9, (video.currentTime || 0) + delta));
-      suppress(400);
+      suppress(600);
       video.currentTime = next;
-      sendMsg({ type: "seek", position: next, playing: !video.paused });
+      postAction("seek", { position: next, playing: !video.paused });
       showToast(`Jumped to ${fmtTime(next)}`);
     });
   });
@@ -1220,9 +1320,10 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     else video.pause();
   });
 
-  document.getElementById("resyncBtn").addEventListener("click", () => {
-    sendMsg({ type: "resync" });
-    showToast("Syncing with room...");
+  document.getElementById("resyncBtn").addEventListener("click", async () => {
+    const q = new URLSearchParams({ cid: myCid, name: myName, since: String(lastMsgId) });
+    const res = await fetch(`/api/sync/${ROOM_ID}?${q.toString()}`, { cache: "no-store" });
+    if (res.ok) handleSyncData(await res.json(), true);
   });
 
   document.getElementById("copyBtn").addEventListener("click", async () => {
@@ -1234,33 +1335,39 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     }
   });
 
-  chatForm.addEventListener("submit", (e) => {
+  chatForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const txt = chatInput.value.trim();
     if (!txt) return;
-    sendMsg({ type: "chat", text: txt });
     chatInput.value = "";
+    const data = await postAction("chat", { text: txt });
+    if (data) handleSyncData(data, false);
   });
 
-  joinBtn.addEventListener("click", () => {
+  joinBtn.addEventListener("click", async () => {
     myName = (nameInput.value.trim() || "Dost").slice(0, 20);
     localStorage.setItem("wp_name", myName);
     joined = true;
     joinOverlay.classList.add("hidden");
-    suppress(1200);
-    connectWS();
-    video.play().then(() => {
-      if (!latestRoomState || !latestRoomState.playing) video.pause();
-    }).catch(() => {});
+    suppress(1400);
+
+    // Unlock mobile playback gesture
+    video.play().then(() => video.pause()).catch(() => {});
+
+    const initData = await postAction("join");
+    if (initData) handleSyncData(initData, true);
+    setInterval(pollLoop, 1000);
   });
 
   nameInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") joinBtn.click();
   });
 
-  setInterval(() => {
-    if (joined) sendMsg({ type: "ping" });
-  }, 4000);
+  window.addEventListener("beforeunload", () => {
+    if (!joined) return;
+    const body = JSON.stringify({ cid: myCid, name: myName, action: "leave" });
+    navigator.sendBeacon(`/api/sync/${ROOM_ID}`, new Blob([body], { type: "application/json" }));
+  });
 })();
 </script>
 </body>
@@ -1270,7 +1377,11 @@ PLAYER_HTML = r"""<!DOCTYPE html>
 
 # ================= WEB & API HANDLERS =================
 async def home_page_handler(_request: web.Request):
-    return web.Response(text=HOME_HTML, content_type="text/html")
+    return web.Response(
+        text=HOME_HTML,
+        content_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def api_list_rooms(_request: web.Request):
@@ -1278,7 +1389,8 @@ async def api_list_rooms(_request: web.Request):
         {
             "free_disk": free_disk_gb(),
             "rooms": [r.to_dict() for r in reversed(list(rooms.values()))],
-        }
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -1308,7 +1420,6 @@ async def api_upload_init(request: web.Request):
     ext = safe_ext(filename)
     raw_path = STORAGE_DIR / f"{room_id}.raw{ext}"
     raw_path.parent.mkdir(parents=True, exist_ok=True)
-    # Sparse file pre-allocate
     fd = os.open(raw_path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         os.ftruncate(fd, size)
@@ -1423,11 +1534,22 @@ async def room_page_handler(request: web.Request):
         .replace("__SIZE__", html.escape(size_str))
         .replace("__ROOM_ID__", html.escape(room.room_id))
     )
-    return web.Response(text=page, content_type="text/html")
+    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+def _pread_range_sync(path: Path, start: int, length: int) -> bytes:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.pread(fd, length, start)
+    finally:
+        os.close(fd)
 
 
 async def media_file_handler(request: web.Request):
-    """Real local SSD file serving -> kernel-level Range seeking, 0.1s instant seek!"""
+    """
+    4 MB capped 206 Partial Content streaming from local SSD.
+    Vercel reverse proxy timeout-proof + browser me 0.1s instant seek!
+    """
     room_id = request.match_info["room_id"]
     room = rooms.get(room_id)
     if not room:
@@ -1435,138 +1557,145 @@ async def media_file_handler(request: web.Request):
     path = room.playable_path()
     if not path or not path.exists():
         return web.Response(status=404, text="Movie not ready yet")
-    return web.FileResponse(
-        path=path,
+
+    file_size = path.stat().st_size
+    mime = "video/webm" if path.suffix.lower() == ".webm" else "video/mp4"
+
+    if request.method == "HEAD":
+        return web.Response(
+            status=200,
+            headers={
+                "Content-Type": mime,
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(file_size),
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+
+    range_header = request.headers.get("Range")
+    start = 0
+    end = min(file_size - 1, STREAM_RANGE_CAP - 1)
+
+    if range_header:
+        m = re.match(r"bytes=(\d+)-(\d*)", range_header)
+        if m:
+            start = int(m.group(1))
+            req_end = min(int(m.group(2)), file_size - 1) if m.group(2) else (file_size - 1)
+            if start >= file_size or start > req_end:
+                return web.Response(
+                    status=416, headers={"Content-Range": f"bytes */{file_size}"}
+                )
+            end = min(req_end, start + STREAM_RANGE_CAP - 1)
+
+    length = end - start + 1
+    data = await asyncio.to_thread(_pread_range_sync, path, start, length)
+    actual_end = start + len(data) - 1
+
+    return web.Response(
+        status=206,
+        body=data,
         headers={
-            "Content-Type": "video/mp4" if path.suffix.lower() != ".webm" else "video/webm",
+            "Content-Type": mime,
             "Accept-Ranges": "bytes",
-            "Cache-Control": "private, max-age=3600",
+            "Content-Range": f"bytes {start}-{actual_end}/{file_size}",
+            "Content-Length": str(len(data)),
+            "Cache-Control": "public, max-age=3600",
         },
     )
 
 
-async def broadcast_room(
-    room: MovieRoom, payload: dict, *, exclude: web.WebSocketResponse | None = None
-):
-    raw = json.dumps(payload)
-    dead = []
-    for client_ws in list(room.clients.keys()):
-        if client_ws is exclude:
-            continue
-        try:
-            await client_ws.send_str(raw)
-        except Exception:
-            dead.append(client_ws)
-    for d in dead:
-        room.clients.pop(d, None)
+def _room_sync_payload(room: MovieRoom, since_msg: int = 0) -> dict:
+    return {
+        "playing": room.playing,
+        "position": round(room.live_position(), 3),
+        "rate": room.rate,
+        "seq": room.seq,
+        "last_action": room.last_action,
+        "last_actor": room.last_actor,
+        "last_sender": room.last_sender,
+        "viewers": room.viewer_names(),
+        "messages": [m for m in room.chat_history if m["id"] > since_msg],
+    }
 
 
-async def ws_handler(request: web.Request):
+async def api_sync_get(request: web.Request):
     room_id = request.match_info["room_id"]
     room = rooms.get(room_id)
     if not room:
         return web.Response(status=404, text="Room not found")
 
-    ws = web.WebSocketResponse(heartbeat=20.0)
-    await ws.prepare(request)
+    cid = (request.query.get("cid") or "").strip()[:16]
+    name = (request.query.get("name") or "Dost").strip()[:20] or "Dost"
+    try:
+        since_msg = int(request.query.get("since", "0"))
+    except ValueError:
+        since_msg = 0
 
-    cid = secrets.token_hex(4)
-    name = (request.query.get("name", "Dost").strip() or "Dost")[:20]
-    room.clients[ws] = {"id": cid, "name": name}
+    if cid:
+        room.viewers[cid] = {"name": name, "seen": time.monotonic()}
 
-    await ws.send_json(
-        {
-            "type": "init",
-            "client_id": cid,
-            "playing": room.playing,
-            "position": round(room.live_position(), 3),
-            "rate": room.rate,
-            "seq": room.seq,
-            "viewers": room.viewer_names(),
-        }
+    return web.json_response(
+        _room_sync_payload(room, since_msg),
+        headers={"Cache-Control": "no-store"},
     )
-    await broadcast_room(
-        room,
-        {"type": "viewers", "viewers": room.viewer_names(), "note": f"{name} joined"},
-        exclude=ws,
-    )
+
+
+async def api_sync_post(request: web.Request):
+    room_id = request.match_info["room_id"]
+    room = rooms.get(room_id)
+    if not room:
+        return web.Response(status=404, text="Room not found")
 
     try:
-        async for raw_msg in ws:
-            if raw_msg.type != web.WSMsgType.TEXT:
-                continue
-            try:
-                data = json.loads(raw_msg.data)
-            except json.JSONDecodeError:
-                continue
+        data = await request.json()
+    except Exception:
+        return web.Response(status=400, text="Invalid JSON")
 
-            mtype = data.get("type")
-            if mtype == "ping":
-                await ws.send_json(
-                    {
-                        "type": "pong",
-                        "playing": room.playing,
-                        "position": round(room.live_position(), 3),
-                        "rate": room.rate,
-                        "seq": room.seq,
-                    }
-                )
-            elif mtype == "resync":
-                await ws.send_json(
-                    {
-                        "type": "sync",
-                        "action": "seek",
-                        "actor": "Room",
-                        "sender_id": "",
-                        "playing": room.playing,
-                        "position": round(room.live_position(), 3),
-                        "rate": room.rate,
-                        "seq": room.seq,
-                    }
-                )
-            elif mtype in ("play", "pause", "seek"):
-                pos = max(0.0, float(data.get("position", room.live_position())))
-                room.position = pos
-                room.updated_at = time.monotonic()
-                if mtype == "play":
-                    room.playing = True
-                elif mtype == "pause":
-                    room.playing = False
-                elif "playing" in data:
-                    room.playing = bool(data["playing"])
-                room.seq += 1
+    cid = str(data.get("cid") or "").strip()[:16]
+    name = str(data.get("name") or "Dost").strip()[:20] or "Dost"
+    action = str(data.get("action") or "").strip()
+    since_msg = int(data.get("since") or 0)
 
-                await broadcast_room(
-                    room,
-                    {
-                        "type": "sync",
-                        "action": mtype,
-                        "actor": name,
-                        "sender_id": cid,
-                        "playing": room.playing,
-                        "position": round(room.position, 3),
-                        "rate": room.rate,
-                        "seq": room.seq,
-                    },
-                    exclude=ws,
-                )
-            elif mtype == "chat":
-                text = str(data.get("text", "")).strip()[:250]
-                if text:
-                    await broadcast_room(room, {"type": "chat", "name": name, "text": text})
-    finally:
-        room.clients.pop(ws, None)
-        await broadcast_room(
-            room,
-            {"type": "viewers", "viewers": room.viewer_names(), "note": f"{name} left"},
-        )
+    if action == "leave":
+        if cid in room.viewers:
+            left_name = room.viewers.pop(cid)["name"]
+            room.add_chat("", f"{left_name} left", is_sys=True)
+        return web.json_response({"ok": True})
 
-    return ws
+    if cid:
+        was_here = cid in room.viewers
+        room.viewers[cid] = {"name": name, "seen": time.monotonic()}
+        if action == "join" and not was_here:
+            room.add_chat("", f"{name} joined", is_sys=True)
+
+    if action in ("play", "pause", "seek"):
+        pos = max(0.0, float(data.get("position", room.live_position())))
+        room.position = pos
+        room.updated_at = time.monotonic()
+        if action == "play":
+            room.playing = True
+        elif action == "pause":
+            room.playing = False
+        elif "playing" in data:
+            room.playing = bool(data["playing"])
+        room.seq += 1
+        room.last_action = action
+        room.last_actor = name
+        room.last_sender = cid
+    elif action == "chat":
+        txt = str(data.get("text") or "").strip()[:250]
+        if txt:
+            room.add_chat(name, txt, is_sys=False)
+
+    return web.json_response(
+        _room_sync_payload(room, since_msg),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ================= TELEGRAM BOT HELPERS & COMMANDS =================
 def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup | None]:
-    base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
+    base = get_public_base()
     link = f"{base}/room/{room.room_id}"
     text = (
         "<b>▸ ᴍᴏᴠɪᴇ sᴀᴠᴇᴅ &amp; ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʀᴇᴀᴅʏ</b>\n"
@@ -1619,29 +1748,45 @@ async def start_tg_save_job(target: Message, status_msg: Message):
 
 @bot.on_message(filters.command(["start", "help", "site", "web"], prefixes=["/", "!"], case_sensitive=False))
 async def start_command(_, message: Message):
-    base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
+    base = get_public_base()
     kb = (
-        InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Open Movie Upload Website", url=base)]])
+        InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Open Movie Website", url=base)]])
         if base.startswith("https://")
         else None
     )
     await message.reply(
-        "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ᴡᴇʙsɪᴛᴇ + sᴛᴏʀᴀɢᴇ</b>\n"
+        "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ (ᴠᴇʀᴄᴇʟ ᴅᴏᴍᴀɪɴ + ɢɪᴛʜᴜʙ ʙᴀᴄᴋᴇɴᴅ)</b>\n"
         f"<blockquote>"
         f"<b>◈ Website :</b> <code>{html.escape(base)}</code>\n"
         f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
-        f"<b>◈ Direct Upload :</b> Website kholo -> Phone/PC se movie upload karo -> Storage me save hote hi Watch Together link milega\n"
+        f"<b>◈ Direct Upload :</b> Website kholo -> Movie upload karo -> Watch Together link dost ko bhejo\n"
         f"<b>◈ Telegram Se :</b> DM me movie forward karo ya <code>/watch &lt;link&gt;</code> bhejo\n"
-        f"<b>◈ Commands :</b> <code>/site</code> | <code>/rooms</code> | <code>/status</code> | <code>/restart</code>"
+        f"<b>◈ Commands :</b> <code>/site</code> | <code>/rooms</code> | <code>/setdomain</code> | <code>/status</code> | <code>/restart</code>"
         f"</blockquote>",
         reply_markup=kb,
     )
 
 
+@bot.on_message(filters.command("setdomain", prefixes=["/", "!"], case_sensitive=False))
+async def setdomain_command(_, message: Message):
+    global vercel_domain
+    if not is_owner(message.from_user.id if message.from_user else None):
+        return await message.reply("<blockquote><code>Sirf Bot Owner use kar sakta hai.</code></blockquote>")
+    if len(message.command) < 2 or not message.command[1].startswith("https://"):
+        return await message.reply(
+            f"<blockquote><code>Current: {html.escape(vercel_domain or 'Not Set')}\n\n"
+            f"Usage: /setdomain https://your-project.vercel.app</code></blockquote>"
+        )
+    vercel_domain = message.command[1].strip().rstrip("/")
+    await message.reply(
+        f"<b>▸ ᴠᴇʀᴄᴇʟ ᴅᴏᴍᴀɪɴ sᴀᴠᴇᴅ</b>\n<blockquote><code>{html.escape(vercel_domain)}</code></blockquote>"
+    )
+
+
 @bot.on_message(filters.command(["watch", "play"], prefixes=["/", "!"], case_sensitive=False))
 async def watch_command(_, message: Message):
-    if not public_url:
-        return await message.reply("<blockquote><code>Website tunnel start ho raha hai, 5s baad try karo.</code></blockquote>")
+    if not tunnel_url and not vercel_domain:
+        return await message.reply("<blockquote><code>Backend tunnel start ho raha hai, 5s baad try karo.</code></blockquote>")
 
     status_msg = await message.reply("<blockquote><code>Storage me save karna start kar raha hoon...</code></blockquote>")
     try:
@@ -1686,8 +1831,8 @@ async def watch_command(_, message: Message):
 
 @bot.on_message(filters.private & (filters.video | filters.document))
 async def dm_file_handler(_, message: Message):
-    if not public_url:
-        return await message.reply("<blockquote><code>Website tunnel ready ho raha hai, 5s baad forward karo.</code></blockquote>")
+    if not tunnel_url and not vercel_domain:
+        return await message.reply("<blockquote><code>Backend tunnel ready ho raha hai, 5s baad forward karo.</code></blockquote>")
     status_msg = await message.reply("<blockquote><code>Movie receive ho gayi • SSD storage me save kar raha hoon...</code></blockquote>")
     try:
         await start_tg_save_job(message, status_msg)
@@ -1701,7 +1846,7 @@ async def dm_file_handler(_, message: Message):
 async def rooms_command(_, message: Message):
     if not rooms:
         return await message.reply("<blockquote><code>Storage me abhi koi movie nahi hai. /site se upload karo!</code></blockquote>")
-    base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
+    base = get_public_base()
     lines = []
     for idx, r in enumerate(rooms.values(), 1):
         lines.append(
@@ -1723,12 +1868,13 @@ async def clearall_command(_, message: Message):
 @bot.on_message(filters.command("status", prefixes=["/", "!"], case_sensitive=False))
 async def status_command(_, message: Message):
     uptime = format_uptime(int(time.monotonic() - BOOT_TIME))
-    viewers = sum(len(r.clients) for r in rooms.values())
+    viewers = sum(len(r.viewer_names()) for r in rooms.values())
     await message.reply(
         "<b>▸ sʏsᴛᴇᴍ sᴛᴀᴛᴜs</b>\n"
         f"<blockquote>"
         f"<b>◈ Uptime :</b> <code>{uptime}</code>\n"
-        f"<b>◈ Website :</b> <code>{html.escape(public_url or 'Starting...')}</code>\n"
+        f"<b>◈ Vercel Domain :</b> <code>{html.escape(vercel_domain or 'Not Set (/setdomain)')}</code>\n"
+        f"<b>◈ Backend Tunnel :</b> <code>{html.escape(tunnel_url or 'Starting...')}</code>\n"
         f"<b>◈ Saved Movies :</b> <code>{len(rooms)}</code>\n"
         f"<b>◈ Watching Now :</b> <code>{viewers}</code>\n"
         f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
@@ -1743,24 +1889,25 @@ async def restart_command(_, message: Message):
         return await message.reply("<blockquote><code>Sirf Bot Owner /restart use kar sakta hai.</code></blockquote>")
     await message.reply(
         "<b>▸ ᴄᴜʀʀᴇɴᴛ ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n"
-        "<blockquote><code>Auto-restart 15-30s me naya website + bot online le aayega.</code></blockquote>"
+        "<blockquote><code>Auto-restart 15-30s me naya backend chala kar vercel.json khud update kar dega.</code></blockquote>"
     )
     asyncio.create_task(trigger_action_stop(1.2))
 
 
 # ================= STARTUP =================
 async def start_web_server() -> web.AppRunner:
-    app = web.Application(client_max_size=UPLOAD_CHUNK_MAX_MB * 1024 * 1024)
+    app = web.Application(client_max_size=UPLOAD_CHUNK_LIMIT_MB * 1024 * 1024)
     app.router.add_get("/", home_page_handler)
     app.router.add_get("/room/{room_id}", room_page_handler)
     app.router.add_get("/media/{room_id}", media_file_handler)
-    app.router.add_get("/ws/{room_id}", ws_handler)
     app.router.add_get("/api/rooms", api_list_rooms)
     app.router.add_delete("/api/rooms/{room_id}", api_delete_room)
     app.router.add_post("/api/upload/init", api_upload_init)
     app.router.add_post("/api/upload/chunk/{room_id}", api_upload_chunk)
     app.router.add_post("/api/upload/finish/{room_id}", api_upload_finish)
     app.router.add_post("/api/import_url", api_import_url)
+    app.router.add_get("/api/sync/{room_id}", api_sync_get)
+    app.router.add_post("/api/sync/{room_id}", api_sync_post)
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
@@ -1771,11 +1918,12 @@ async def start_web_server() -> web.AppRunner:
 
 async def register_commands():
     cmds = [
-        BotCommand("site", "Movie Upload Website link kholein"),
+        BotCommand("site", "Apna Vercel Movie Website link kholein"),
         BotCommand("watch", "Telegram link ya direct URL ko storage me save karke room banayein"),
         BotCommand("rooms", "Saved movies aur unke Watch Party links dekhein"),
-        BotCommand("clearall", "Website storage ki sabhi movies delete karein"),
-        BotCommand("status", "Uptime, website URL aur free SSD dekhein"),
+        BotCommand("setdomain", "Apna permanent Vercel domain set karein"),
+        BotCommand("clearall", "Storage ki sabhi movies delete karein"),
+        BotCommand("status", "Uptime, Vercel domain, tunnel aur free SSD dekhein"),
         BotCommand("restart", "Current Action band karke auto-restart karein"),
         BotCommand("help", "Usage guide dekhein"),
     ]
@@ -1792,34 +1940,33 @@ async def main():
             loop.add_signal_handler(sig, stop_event.set)
 
     runner = await start_web_server()
-    print(f"Watch Party Website listening on 0.0.0.0:{SERVER_PORT}")
+    print(f"Watch Party Backend listening on 0.0.0.0:{SERVER_PORT}")
 
     await start_tunnel_manager()
 
     await bot.start()
     await register_commands()
     me = await bot.get_me()
-    print(f"Bot online: @{me.username} | Website: {public_url}")
+    base = get_public_base()
+    print(f"Bot online: @{me.username} | Public: {base} | Tunnel: {tunnel_url}")
 
     if OWNER_ID:
         kb = (
-            InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🌐 Open Movie Upload Website", url=public_url)]]
-            )
-            if public_url.startswith("https://")
+            InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Open Movie Website", url=base)]])
+            if base.startswith("https://")
             else None
         )
         with suppress(Exception):
             await bot.send_message(
                 OWNER_ID,
-                "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ᴡᴇʙsɪᴛᴇ ᴏɴʟɪɴᴇ</b>\n"
+                "<b>▸ ᴡᴀᴛᴄʜ ᴘᴀʀᴛʏ ʙᴀᴄᴋᴇɴᴅ ᴏɴʟɪɴᴇ</b>\n"
                 f"<blockquote>"
-                f"<b>◈ Bot :</b> <code>@{me.username}</code>\n"
-                f"<b>◈ Website :</b> <code>{html.escape(public_url or 'Local')}</code>\n"
+                f"<b>◈ Website :</b> <code>{html.escape(base)}</code>\n"
+                f"<b>◈ Tunnel :</b> <code>{html.escape(tunnel_url or 'Local')}</code>\n"
                 f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
                 f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>"
                 f"</blockquote>\n"
-                "<i>Website khol kar movie upload karo ya yahan DM me forward kar do!</i>",
+                "<i>vercel.json auto-update ho gayi hai — 10s me Vercel domain live ho jayega!</i>",
                 reply_markup=kb,
             )
 
