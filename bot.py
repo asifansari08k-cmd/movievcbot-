@@ -41,7 +41,7 @@ BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
 # Bot Owner ID (/restart & /clearrooms sirf is ID par chalega)
 OWNER_ID = 9199947957
 
-# Optional custom domain (VPS/Render par deploy karo toh env me daal sakte ho; GitHub Actions par cloudflared auto link banayega)
+# Optional custom domain (GitHub Actions par cloudflared auto HTTPS link banayega)
 STATIC_PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
 
@@ -381,7 +381,6 @@ def format_uptime(seconds: int) -> str:
 
 
 def browser_friendly_mime(filename: str | None, raw_mime: str | None) -> str:
-    # Chrome/Android MKV ko video/mp4 MIME par smooth play karta hai
     low_name = (filename or "").lower()
     low_mime = (raw_mime or "").lower()
     if low_name.endswith(".webm") or "webm" in low_mime:
@@ -392,7 +391,7 @@ def browser_friendly_mime(filename: str | None, raw_mime: str | None) -> str:
 def register_room(room: WatchRoom):
     rooms[room.room_id] = room
     while len(rooms) > MAX_ROOMS:
-        old_id, old_room = rooms.popitem(last=False)
+        _, old_room = rooms.popitem(last=False)
         if old_room.file_uid and not any(
             r.file_uid == old_room.file_uid for r in rooms.values()
         ):
@@ -409,7 +408,7 @@ async def trigger_action_stop(delay: float = 1.2):
 
 # ================= CLOUDFLARE QUICK TUNNEL (AUTO PUBLIC HTTPS) =================
 async def start_tunnel_manager():
-    global public_url, tunnel_proc
+    global public_url, tunnel_proc, tunnel_task
     if STATIC_PUBLIC_URL:
         public_url = STATIC_PUBLIC_URL
         print(f"[TUNNEL] Using static PUBLIC_URL: {public_url}")
@@ -458,7 +457,6 @@ async def start_tunnel_manager():
                 print("[TUNNEL] Reconnecting cloudflared in 3s...")
                 await asyncio.sleep(3)
 
-    global tunnel_task
     tunnel_task = asyncio.create_task(_run_tunnel())
     with suppress(asyncio.TimeoutError):
         await asyncio.wait_for(ready_event.wait(), timeout=20.0)
@@ -774,7 +772,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     };
   }
 
-  // Native & custom player events -> broadcast to friend
   video.addEventListener("play", () => {
     togglePlayBtn.textContent = "Pause";
     if (!joined || isSuppressed()) return;
@@ -799,7 +796,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     timeBadge.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
   });
 
-  // Quick jump buttons (-30, -10, +10, +30)
   document.querySelectorAll("[data-jump]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const delta = Number(btn.dataset.jump);
@@ -843,10 +839,11 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     localStorage.setItem("wp_name", myName);
     joined = true;
     joinOverlay.classList.add("hidden");
+    suppress(1200);
     connectWS();
-    // Unlock mobile playback gesture
+    // Unlock mobile playback gesture without broadcasting false play event
     video.play().then(() => {
-      if (latestRoomState && !latestRoomState.playing) video.pause();
+      if (!latestRoomState || !latestRoomState.playing) video.pause();
     }).catch(() => {});
   });
 
@@ -854,7 +851,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     if (e.key === "Enter") joinBtn.click();
   });
 
-  // Drift check heartbeat every 4s
   setInterval(() => {
     if (joined) sendMsg({ type: "ping" });
   }, 4000);
@@ -1002,7 +998,6 @@ async def ws_handler(request: web.Request):
     name = (request.query.get("name", "Dost").strip() or "Dost")[:20]
     room.clients[ws] = {"id": cid, "name": name}
 
-    # Naye viewer ko current room time bhejo
     await ws.send_json(
         {
             "type": "init",
@@ -1138,7 +1133,7 @@ def create_room_from_direct_url(url: str) -> WatchRoom:
     return room
 
 
-def build_room_reply(room: WatchRoom) -> tuple[str, InlineKeyboardMarkup]:
+def build_room_reply(room: WatchRoom) -> tuple[str, InlineKeyboardMarkup | None]:
     base = public_url or f"http://127.0.0.1:{SERVER_PORT}"
     link = f"{base}/room/{room.room_id}"
     text = (
@@ -1151,10 +1146,10 @@ def build_room_reply(room: WatchRoom) -> tuple[str, InlineKeyboardMarkup]:
         f"</blockquote>\n"
         "<i>Ye link apne dost ko bhej do — koi bhi aage/peeche ya pause karega toh dono ka ek saath hoga!</i>"
     )
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton("🎬 Open Watch Party", url=link)]]
+    kb = (
+        InlineKeyboardMarkup([[InlineKeyboardButton("🎬 Open Watch Party", url=link)]])
         if link.startswith("https://")
-        else []
+        else None
     )
     return text, kb
 
@@ -1208,7 +1203,7 @@ async def watch_command(_, message: Message):
                 raise ValueError("Sahi Telegram channel link ya direct HTTP video URL do.")
 
         text, kb = build_room_reply(room)
-        await status_msg.edit(text, reply_markup=kb if kb.inline_keyboard else None)
+        await status_msg.edit(text, reply_markup=kb)
     except Exception as e:
         await status_msg.edit(
             f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(str(e) or e.__class__.__name__)}</code></blockquote>"
@@ -1228,7 +1223,7 @@ async def dm_file_handler(_, message: Message):
     try:
         room = await create_room_from_tg_message(message)
         text, kb = build_room_reply(room)
-        await status_msg.edit(text, reply_markup=kb if kb.inline_keyboard else None)
+        await status_msg.edit(text, reply_markup=kb)
     except Exception as e:
         await status_msg.edit(
             f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(str(e) or e.__class__.__name__)}</code></blockquote>"
@@ -1300,7 +1295,6 @@ async def start_web_server() -> web.AppRunner:
     app.router.add_get("/", health_handler)
     app.router.add_get("/room/{room_id}", room_page_handler)
     app.router.add_get("/video/{room_id}", video_stream_handler)
-    app.router.add_route("HEAD", "/video/{room_id}", video_stream_handler)
     app.router.add_get("/ws/{room_id}", ws_handler)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
