@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://privacy-respondent-orientation-historic.trycloudflare.com/$1"
+      "destination": "https://beta-safer-navy-ethernet.trycloudflare.com/$1"
     }
   ]
 }
