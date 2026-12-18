@@ -1,4 +1,4 @@
-# Zubi — Cozy Game Night Lobby & All 6 Illustrated Multiplayer Games
+# Zubi — Cozy Game Night Lobby & All 6 Animated Multiplayer Games with Sound FX
 # Games: Ludo, Chess, Carrom, Saanp Seedhi, Connect 4, Tic-Tac-Toe
 
 GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
@@ -51,7 +51,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
     transition: background .28s ease, color .28s ease;
   }
 
-  /* Header */
   header {
     position: sticky; top: 0; z-index: 30;
     background: color-mix(in srgb, var(--bg) 90%, transparent);
@@ -99,7 +98,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
 
   .wrap { max-width: 1080px; margin: 22px auto 0; padding: 0 18px; display: flex; flex-direction: column; gap: 26px; }
 
-  /* Hero Banner with Bunny/Cat Dice + Join with Room Code */
   .hero {
     background: linear-gradient(135deg, var(--blush) 0%, var(--blush-2) 100%);
     border: 1.5px solid var(--border); border-radius: 26px; padding: 22px 26px;
@@ -127,7 +125,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   .code-input:focus { border-color: var(--accent); }
   .code-input::placeholder { color: var(--text-3); font-weight: 600; }
 
-  /* 3x2 Illustrated Game Cards Grid */
   .catalog { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
   @media (max-width: 900px) { .catalog { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 580px) { .catalog { grid-template-columns: 1fr; } }
@@ -154,7 +151,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   .g-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: auto; }
   .g-desc { font-size: 12.5px; color: var(--text-2); font-weight: 600; line-height: 1.4; }
 
-  /* Active Tables */
   .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
   .sec-title { font-family: "Quicksand", sans-serif; font-size: 18px; font-weight: 700; }
   .active-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
@@ -173,9 +169,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
     background: var(--surface); border: 1.5px dashed var(--border-strong);
     border-radius: 20px; color: var(--text-2); font-size: 13px; font-weight: 600;
   }
-  footer.arcade-foot {
-    text-align: center; font-size: 12.5px; color: var(--text-3); font-weight: 700; padding-top: 8px;
-  }
+  footer.arcade-foot { text-align: center; font-size: 12.5px; color: var(--text-3); font-weight: 700; padding-top: 8px; }
 </style>
 </head>
 <body>
@@ -204,17 +198,13 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   </header>
 
   <main class="wrap">
-    <!-- Cozy Game Night Hero -->
     <section class="hero">
       <svg width="150" height="114" viewBox="0 0 160 120" fill="none" aria-hidden="true">
-        <!-- Sparkles -->
         <path d="M18 48L20 53L25 55L20 57L18 62L16 57L11 55L16 53Z" fill="#FFD166"/>
         <path d="M142 36L144 40L148 42L144 44L142 48L140 44L136 42L140 40Z" fill="#FFD166"/>
-        <!-- Bow Floating Above -->
         <path d="M80 20C74 12 63 10 62 18C61 24 70 27 77 23Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/>
         <path d="M80 20C86 12 97 10 98 18C99 24 90 27 83 23Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/>
         <circle cx="80" cy="20" r="3.5" fill="#F07CA5" stroke="#463138" stroke-width="1.6"/>
-        <!-- Bunny -->
         <ellipse cx="42" cy="26" rx="7" ry="18" transform="rotate(-12 42 26)" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
         <ellipse cx="42" cy="27" rx="3.4" ry="11" transform="rotate(-12 42 27)" fill="#FBCFE0"/>
         <ellipse cx="59" cy="24" rx="7" ry="18" transform="rotate(8 59 24)" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
@@ -226,7 +216,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         <ellipse cx="64" cy="59" rx="4" ry="2.2" fill="#F8A5C2"/>
         <path d="M48 59Q51 62 54 59" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/>
         <ellipse cx="51" cy="88" rx="20" ry="18" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
-        <!-- Kitty -->
         <polygon points="94,46 99,28 111,40" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/>
         <polygon points="132,46 127,28 115,40" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/>
         <circle cx="113" cy="58" r="21" fill="#F6EDE4" stroke="#463138" stroke-width="2"/>
@@ -236,7 +225,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         <ellipse cx="126" cy="61" rx="3.8" ry="2.1" fill="#F8A5C2"/>
         <path d="M110 61Q113 64 116 61" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/>
         <ellipse cx="113" cy="88" rx="19" ry="17" fill="#F6EDE4" stroke="#463138" stroke-width="2"/>
-        <!-- Pastel Blue & Pink Dice -->
         <rect x="52" y="76" width="26" height="26" rx="6" transform="rotate(-10 52 76)" fill="#CBE7FF" stroke="#463138" stroke-width="2"/>
         <circle cx="62" cy="84" r="2" fill="#463138"/><circle cx="71" cy="91" r="2" fill="#463138"/><circle cx="65" cy="94" r="2" fill="#463138"/>
         <rect x="82" y="80" width="26" height="26" rx="6" transform="rotate(8 82 80)" fill="#FFD6E5" stroke="#463138" stroke-width="2"/>
@@ -245,7 +233,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
 
       <div class="hero-copy">
         <h1>Cozy Game Night</h1>
-        <p>Play classic board games with your besties in real time! Roll dice, chat, and float cute stickers together.</p>
+        <p>Play classic board games with smooth animations, cozy sound effects, live chat &amp; cute stickers!</p>
       </div>
 
       <div class="join-box">
@@ -257,9 +245,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- 6 Illustrated Game Cards -->
     <section class="catalog">
-      <!-- 1. Ludo -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
@@ -281,12 +267,11 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Ludo</span><span class="g-cap">♡ 2–4P</span></div>
         <div class="g-foot">
-          <div class="g-desc">Roll dice &amp; race to the home finish with your besties!</div>
+          <div class="g-desc">Roll dice &amp; hop tile-by-tile to the home finish!</div>
           <button class="btn btn-pink btn-sm" data-create="ludo" type="button">🎲 Play</button>
         </div>
       </div>
 
-      <!-- 2. Chess -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
@@ -304,12 +289,11 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Chess</span><span class="g-cap">♡ 2P</span></div>
         <div class="g-foot">
-          <div class="g-desc">A cute battle of strategy and clever thinking.</div>
+          <div class="g-desc">Smooth gliding pieces, check chimes &amp; pastel board.</div>
           <button class="btn btn-pink btn-sm" data-create="chess" type="button">♟️ Play</button>
         </div>
       </div>
 
-      <!-- 3. Carrom -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
@@ -326,21 +310,18 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Carrom</span><span class="g-cap">♡ 2P • Physics</span></div>
         <div class="g-foot">
-          <div class="g-desc">Aim, flick, and pocket carrom coins together.</div>
+          <div class="g-desc">Real wooden clack sounds, sparks &amp; smooth physics.</div>
           <button class="btn btn-pink btn-sm" data-create="carrom" type="button">🎯 Play</button>
         </div>
       </div>
 
-      <!-- 4. Saanp Seedhi -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
             <rect x="42" y="10" width="116" height="100" rx="12" fill="#FFFDF9" stroke="#7A5A63" stroke-width="2"/>
             <path d="M42 35H158M42 60H158M42 85H158M71 10V110M100 10V110M129 10V110" stroke="#F5D5E0" stroke-width="1.4"/>
-            <!-- Ladder -->
             <path d="M62 96L82 30M72 96L92 30" stroke="#C88D6B" stroke-width="3" stroke-linecap="round"/>
             <path d="M65 82H75M69 68H79M73 54H83M77 40H87" stroke="#C88D6B" stroke-width="2.4"/>
-            <!-- Cute Snake -->
             <path d="M138 28C116 32 142 60 112 72C94 80 116 96 128 98" stroke="#68C39F" stroke-width="7" stroke-linecap="round" fill="none"/>
             <circle cx="138" cy="28" r="6" fill="#68C39F" stroke="#463138" stroke-width="1.5"/>
             <circle cx="136" cy="27" r="1.4" fill="#463138"/><circle cx="140" cy="27" r="1.4" fill="#463138"/>
@@ -348,12 +329,11 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Saanp Seedhi</span><span class="g-cap">♡ 2–4P</span></div>
         <div class="g-foot">
-          <div class="g-desc">Climb the ladders and watch out for the cozy snakes!</div>
+          <div class="g-desc">Climb ladders with chimes &amp; slide down cute snakes!</div>
           <button class="btn btn-pink btn-sm" data-create="snakes" type="button">🐍 Play</button>
         </div>
       </div>
 
-      <!-- 5. Connect 4 -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
@@ -375,12 +355,11 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Connect 4</span><span class="g-cap">♡ 2P</span></div>
         <div class="g-foot">
-          <div class="g-desc">Drop pastel chips and match 4 in a row to win!</div>
+          <div class="g-desc">Bouncy gravity chip drops — match 4 in a row to win!</div>
           <button class="btn btn-pink btn-sm" data-create="c4" type="button">🔴 Play</button>
         </div>
       </div>
 
-      <!-- 6. Tic-Tac-Toe -->
       <div class="g-card">
         <div class="g-art">
           <svg viewBox="0 0 200 120" fill="none">
@@ -395,13 +374,12 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         </div>
         <div class="g-head"><span class="g-name">Tic-Tac-Toe</span><span class="g-cap">♡ 2P</span></div>
         <div class="g-foot">
-          <div class="g-desc">Pink Bows vs Cocoa Hearts rapid match with score!</div>
+          <div class="g-desc">Spring-pop Pink Bows vs Cocoa Hearts rapid match!</div>
           <button class="btn btn-pink btn-sm" data-create="ttt" type="button">🎀 Play</button>
         </div>
       </div>
     </section>
 
-    <!-- Live Active Tables -->
     <section>
       <div class="sec-head">
         <h2 class="sec-title">🎀 Active Game Tables</h2>
@@ -412,7 +390,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <footer class="arcade-foot">🎲 Zubi Cozy Arcade • Play with live chat &amp; floating stickers!</footer>
+    <footer class="arcade-foot">🎲 Zubi Cozy Arcade • Play with live chat, sound effects &amp; floating stickers!</footer>
   </main>
 
 <script>
@@ -426,7 +404,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   setDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => setDim(!document.body.classList.contains("dim-mode")));
 
-  // Join by Room Code
   const codeInput = document.getElementById("roomCodeInput");
   document.getElementById("joinCodeBtn").addEventListener("click", () => {
     const code = codeInput.value.trim().replace(/^#/, "");
@@ -437,7 +414,6 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
     if (e.key === "Enter") document.getElementById("joinCodeBtn").click();
   });
 
-  // Create Game Room
   document.querySelectorAll("[data-create]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const type = btn.dataset.create;
@@ -553,7 +529,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     transition: background .28s ease, color .28s ease;
   }
 
-  /* Cozy Top Header (Matches Zubi Table Mockup) */
   header {
     position: sticky; top: 0; z-index: 25; padding: 10px 16px;
     background: color-mix(in srgb, var(--bg) 92%, transparent);
@@ -598,7 +573,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
   @media (max-width: 940px) { main { grid-template-columns: 1fr; padding: 10px 12px 28px; gap: 14px; } }
 
-  /* Board Column */
   .stage-col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .board-card {
     width: 100%; background: var(--surface); border: 1.5px solid var(--border);
@@ -608,8 +582,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
   .board-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; position: relative; }
 
-  /* Floating Sticker Layer Over Game Board */
-  .float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 12; }
+  /* Floating Sticker & Confetti Layer */
+  .float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 16; }
   .float-sticker {
     position: absolute; bottom: 18px; right: 24px; width: 50px; height: 50px;
     animation: floatUp 2.2s cubic-bezier(.22,.61,.36,1) forwards;
@@ -621,6 +595,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     65% { opacity: 1; transform: translate(var(--dx2), -145px) scale(1) rotate(-5deg); }
     100% { opacity: 0; transform: translate(var(--dx3), -240px) scale(0.85) rotate(8deg); }
   }
+  .confetti-piece {
+    position: absolute; top: -16px; width: 10px; height: 14px; border-radius: 3px;
+    animation: confettiFall 2.4s cubic-bezier(.2,.7,.3,1) forwards;
+  }
+  @keyframes confettiFall {
+    0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+    100% { opacity: 0; transform: translate(var(--cx), 520px) rotate(var(--cr)); }
+  }
 
   canvas.game-cv {
     width: min(90vw, 490px); height: min(90vw, 490px);
@@ -629,7 +611,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     box-shadow: 0 10px 26px rgba(140, 94, 70, 0.14);
   }
 
-  /* Custom Sticker Dock Below Board */
   .sticker-dock {
     display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center;
     background: var(--surface); border: 1.5px solid var(--border);
@@ -644,7 +625,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   .stk-btn:hover { transform: translateY(-4px) scale(1.08); border-color: var(--accent); background: var(--blush-2); }
   .stk-btn svg { width: 28px; height: 28px; }
 
-  /* Tic-Tac-Toe (Pink Bow vs Cocoa Heart) */
+  /* Tic-Tac-Toe Animations */
   .ttt-wrap {
     background: #FFF9F5; border: 2px solid var(--border-strong); border-radius: 24px;
     padding: 16px; box-shadow: inset 0 0 0 3px var(--blush);
@@ -654,58 +635,101 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   .ttt-cell {
     aspect-ratio: 1; border-radius: 18px; background: var(--surface);
     border: 2px solid var(--border-strong); display: grid; place-items: center;
-    cursor: pointer; transition: .15s; padding: 14px;
+    cursor: pointer; transition: background .15s, transform .15s; padding: 14px;
   }
   .ttt-cell:hover { background: var(--blush); }
-  .ttt-cell.win { background: var(--blush-2); border-color: var(--accent); transform: scale(1.04); }
+  .ttt-cell.win {
+    background: var(--blush-2); border-color: var(--accent);
+    animation: winPulse 0.9s ease-in-out infinite alternate;
+  }
   .ttt-cell svg { width: 100%; height: 100%; }
+  .ttt-cell.pop-in svg { animation: tttPop 0.36s cubic-bezier(.34,1.56,.64,1); }
+  @keyframes tttPop {
+    0% { opacity: 0; transform: scale(0.15) rotate(-22deg); }
+    100% { opacity: 1; transform: scale(1) rotate(0deg); }
+  }
+  @keyframes winPulse {
+    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(240,124,165,0.45); }
+    100% { transform: scale(1.06); box-shadow: 0 0 16px rgba(240,124,165,0.5); }
+  }
 
-  /* Connect 4 */
+  /* Connect 4 Gravity Drop Animation */
   .c4-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(90vw, 420px); }
   .c4-nums { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; width: 100%; padding: 0 12px; }
   .c4-num {
     text-align: center; font-size: 11.5px; font-weight: 800; color: var(--text-2);
     background: var(--blush); border: 1px solid var(--border); border-radius: 999px; padding: 2px 0; cursor: pointer;
+    transition: .14s;
   }
+  .c4-num:hover { background: var(--accent); color: #FFF; }
   .c4-board {
     width: 100%; background: #F5A3BF; border: 3px solid #D97296; border-radius: 22px;
     padding: 10px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 7px;
-    box-shadow: 0 8px 20px rgba(217, 114, 150, 0.28);
+    box-shadow: 0 8px 20px rgba(217, 114, 150, 0.28); overflow: hidden;
   }
-  .c4-cell {
+  .c4-slot {
     aspect-ratio: 1; border-radius: 50%; background: var(--bg);
-    border: 2px solid rgba(70, 49, 56, 0.14); cursor: pointer; transition: transform .14s;
+    border: 2px solid rgba(70, 49, 56, 0.14); cursor: pointer; position: relative;
   }
-  .c4-cell.p0 { background: #F06292; border-color: #B83364; }
-  .c4-cell.p1 { background: #FFE07D; border-color: #C79B2A; }
-  .c4-cell.win { box-shadow: 0 0 0 3px #FFF, 0 0 12px #FFF; }
+  .c4-disc {
+    position: absolute; inset: -1px; border-radius: 50%;
+  }
+  .c4-disc.p0 { background: radial-gradient(circle at 32% 30%, #FF8EB4, #EC4C84); border: 2px solid #B83364; }
+  .c4-disc.p1 { background: radial-gradient(circle at 32% 30%, #FFF0A6, #F5C33B); border: 2px solid #C79B2A; }
+  .c4-disc.win { box-shadow: 0 0 0 3px #FFF, 0 0 14px #FFF; animation: winPulse 0.8s ease-in-out infinite alternate; }
+  .c4-disc.dropping { animation: c4Bounce 0.48s cubic-bezier(.32,0,.78,.28) forwards; }
+  @keyframes c4Bounce {
+    0% { transform: translateY(var(--drop-y)); }
+    62% { transform: translateY(0%); }
+    78% { transform: translateY(-16%); }
+    90% { transform: translateY(0%); }
+    95% { transform: translateY(-5%); }
+    100% { transform: translateY(0%); }
+  }
 
-  /* Chess Board with Coordinates */
-  .chess-outer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-  .chess-mid { display: flex; align-items: center; gap: 6px; }
+  /* Chess Board + Smooth Gliding Piece */
+  .chess-outer { display: flex; flex-direction: column; align-items: center; gap: 6px; position: relative; }
+  .chess-mid { display: flex; align-items: center; gap: 6px; position: relative; }
   .ch-ranks { display: grid; grid-template-rows: repeat(8, 1fr); height: min(86vw, 440px); font-size: 11px; font-weight: 800; color: var(--text-3); align-items: center; }
   .ch-files { display: grid; grid-template-columns: repeat(8, 1fr); width: min(86vw, 440px); margin-left: 16px; text-align: center; font-size: 11px; font-weight: 800; color: var(--text-3); }
   .chess-grid {
     display: grid; grid-template-columns: repeat(8, 1fr);
     width: min(86vw, 440px); aspect-ratio: 1;
-    border-radius: 14px; overflow: hidden; border: 2.5px solid var(--border-strong);
+    border-radius: 14px; overflow: hidden; border: 2.5px solid var(--border-strong); position: relative;
   }
-  .ch-sq { display: grid; place-items: center; font-size: clamp(22px, 5.8vw, 34px); cursor: pointer; position: relative; line-height: 1; }
+  .ch-sq { display: grid; place-items: center; font-size: clamp(22px, 5.8vw, 34px); cursor: pointer; position: relative; line-height: 1; transition: background .15s; }
   .ch-sq.light { background: #FFF7F9; }
   .ch-sq.dark { background: #E9B9C9; }
   body.dim-mode .ch-sq.light { background: #F5E2E8; }
   body.dim-mode .ch-sq.dark { background: #AE7185; }
+  .ch-sq.last-mv { background: #FFE3AE !important; }
+  body.dim-mode .ch-sq.last-mv { background: #8E6E46 !important; }
   .ch-sq.sel { box-shadow: inset 0 0 0 3px #F07CA5; background: #FFD6E5 !important; }
   .ch-sq.hint::after { content: ""; width: 28%; height: 28%; border-radius: 50%; background: rgba(240, 124, 165, 0.78); position: absolute; }
   .ch-sq.cap { box-shadow: inset 0 0 0 3px #E05D72; }
   .pc-w { color: #FFFFFF; text-shadow: 0 1px 3px #463138, 0 0 2px #463138; }
   .pc-b { color: #4A3038; text-shadow: 0 1px 0 rgba(255,255,255,0.45); }
+  .chess-fly {
+    position: absolute; z-index: 15; pointer-events: none;
+    display: grid; place-items: center; font-size: clamp(22px, 5.8vw, 34px); line-height: 1;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    filter: drop-shadow(0 8px 10px rgba(70, 49, 56, 0.35));
+  }
 
-  /* Dice & Carrom Slider */
+  /* Dice Tumble Animation & Carrom Slider */
   .action-strip { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; width: 100%; }
   .dice-box {
-    width: 52px; height: 52px; border-radius: 16px; background: var(--blush);
-    border: 2px solid var(--accent); font-size: 26px; display: grid; place-items: center;
+    width: 54px; height: 54px; border-radius: 16px; background: var(--blush);
+    border: 2px solid var(--accent); font-size: 28px; display: grid; place-items: center;
+    box-shadow: 0 4px 12px rgba(240, 124, 165, 0.22);
+  }
+  .dice-box.rolling { animation: diceShake 0.44s ease-in-out infinite; }
+  @keyframes diceShake {
+    0% { transform: rotate(0deg) scale(1); }
+    25% { transform: rotate(-18deg) scale(1.16) translateY(-4px); }
+    50% { transform: rotate(18deg) scale(0.95); }
+    75% { transform: rotate(-12deg) scale(1.12) translateY(-2px); }
+    100% { transform: rotate(0deg) scale(1); }
   }
   .slider-wrap {
     display: flex; align-items: center; gap: 10px; width: min(90vw, 470px);
@@ -713,7 +737,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
   input[type="range"] { flex: 1; accent-color: var(--accent); }
 
-  /* Right Sidebar (Buddy Cards + Scores + Chat) */
+  /* Right Sidebar */
   .sidebar {
     background: var(--surface); border: 1.5px solid var(--border); border-radius: 24px;
     box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: 82dvh; overflow: hidden;
@@ -754,7 +778,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     color: var(--text); padding: 0 14px; border-radius: 999px; font-size: 13px; font-family: inherit; font-weight: 600; outline: none; user-select: text;
   }
 
-  /* Buddy Picker Join Overlay */
   .overlay {
     position: fixed; inset: 0; z-index: 60; padding: 16px;
     background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(18px);
@@ -799,8 +822,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="h-right">
       <span id="seatBadge" class="room-pill">Joining...</span>
+      <button id="sfxBtn" type="button" title="Toggle Sound Effects">🔊 Sound</button>
       <button id="dimBtn" type="button">🌙 Dim</button>
-      <button id="copyBtn" type="button">🔗 Copy Invite</button>
+      <button id="copyBtn" type="button">🔗 Invite</button>
       <button id="resetBtn" class="primary" type="button">↻ Rematch</button>
     </div>
   </header>
@@ -812,7 +836,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         <div id="boardStage" class="board-stage"></div>
       </div>
 
-      <!-- Floating Custom Sticker Reaction Dock -->
       <div class="sticker-dock" id="stickerDock"></div>
     </section>
 
@@ -832,6 +855,96 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   const GAME_TYPE = "__GAME_TYPE__";
   const PLAYER_COLORS = ["#F07CA5", "#68C39F", "#72AEFA", "#F5BD4F"];
   const COLOR_NAMES = ["Pink", "Mint", "Sky", "Honey"];
+
+  // ==================== COZY WEB AUDIO SOUND ENGINE ====================
+  const SFX = (() => {
+    let ctx = null;
+    let enabled = localStorage.getItem("zubi_sfx") !== "0";
+    let lastHitAt = 0;
+
+    function ensure() {
+      if (!enabled) return null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!ctx) ctx = new AC();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      return ctx;
+    }
+
+    function tone(freq, dur, type = "sine", vol = 0.14, endFreq = null, delay = 0) {
+      const c = ensure(); if (!c) return;
+      const t0 = c.currentTime + delay;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t0 + dur);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(gain); gain.connect(c.destination);
+      osc.start(t0); osc.stop(t0 + dur + 0.02);
+    }
+
+    function noiseBurst(dur, filterFreq, vol = 0.12, delay = 0) {
+      const c = ensure(); if (!c) return;
+      const t0 = c.currentTime + delay;
+      const len = Math.max(1, Math.floor(c.sampleRate * dur));
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+      const src = c.createBufferSource(); src.buffer = buf;
+      const flt = c.createBiquadFilter(); flt.type = "bandpass"; flt.frequency.setValueAtTime(filterFreq, t0); flt.Q.value = 2.2;
+      const g = c.createGain(); g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(flt); flt.connect(g); g.connect(c.destination);
+      src.start(t0);
+    }
+
+    return {
+      isOn: () => enabled,
+      toggle: () => { enabled = !enabled; localStorage.setItem("zubi_sfx", enabled ? "1" : "0"); if (enabled) SFX.click(); return enabled; },
+      unlock: () => { ensure(); },
+      click: () => tone(520, 0.06, "triangle", 0.09, 680),
+      place: () => { tone(360, 0.09, "sine", 0.16, 620); tone(740, 0.08, "triangle", 0.08, 880, 0.04); },
+      hop: (step = 0) => tone(420 + (step % 6) * 45, 0.085, "triangle", 0.14, 290),
+      dice: () => {
+        for (let i = 0; i < 6; i++) {
+          noiseBurst(0.045, 1200 + Math.random() * 900, 0.14, i * 0.065);
+          tone(220 + Math.random() * 180, 0.04, "triangle", 0.08, 120, i * 0.065);
+        }
+      },
+      capture: () => {
+        tone(540, 0.14, "sawtooth", 0.12, 160);
+        noiseBurst(0.11, 800, 0.16, 0.02);
+        tone(220, 0.18, "triangle", 0.14, 110, 0.08);
+      },
+      ladder: () => { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.15, "triangle", 0.14, f * 1.03, i * 0.085)); },
+      snake: () => { tone(760, 0.48, "sine", 0.14, 190); tone(620, 0.42, "triangle", 0.08, 160, 0.06); },
+      drop: () => {
+        tone(260, 0.11, "sine", 0.18, 115);
+        tone(340, 0.07, "sine", 0.11, 180, 0.11);
+      },
+      chessMove: () => { noiseBurst(0.045, 950, 0.15); tone(210, 0.075, "triangle", 0.15, 95); },
+      check: () => { tone(660, 0.13, "triangle", 0.15); tone(880, 0.18, "triangle", 0.16, null, 0.11); },
+      carromHit: (speed = 6) => {
+        const now = performance.now();
+        if (now - lastHitAt < 34) return;
+        lastHitAt = now;
+        const v = Math.min(0.24, Math.max(0.04, speed * 0.018));
+        noiseBurst(0.032, 1900 + Math.random() * 600, v);
+        tone(780 + Math.random() * 240, 0.038, "triangle", v * 0.6, 360);
+      },
+      carromPocket: (isQueen = false) => {
+        tone(240, 0.14, "sine", 0.18, 95);
+        noiseBurst(0.08, 600, 0.12, 0.02);
+        if (isQueen) [587, 740, 880, 1175].forEach((f, i) => tone(f, 0.16, "triangle", 0.14, null, 0.05 + i * 0.07));
+        else tone(523, 0.12, "triangle", 0.11, 659, 0.06);
+      },
+      sticker: () => { tone(580, 0.08, "sine", 0.1, 920); tone(880, 0.1, "sine", 0.08, 1240, 0.05); },
+      chat: () => tone(640, 0.07, "sine", 0.07, 820),
+      win: () => { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.24, "triangle", 0.15, null, i * 0.1)); }
+    };
+  })();
 
   const BUDDY_LIST = [
     { id: "mimi", label: "Mimi", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><ellipse cx="23" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="23" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><ellipse cx="41" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="41" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><circle cx="32" cy="38" r="18" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="36.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="36.5" r="2.2" fill="#463138"/><ellipse cx="21" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><ellipse cx="43" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><path d="M29 41.5Q32 44.5 35 41.5" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>` },
@@ -854,6 +967,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
   const TTT_BOW = STICKERS.bow;
   const TTT_HEART = `<svg viewBox="0 0 48 48"><path d="M24 40C24 40 8 29.5 8 18.5C8 12.8 12.5 8.5 17.8 8.5C21 8.5 23.2 10.2 24 12C24.8 10.2 27 8.5 30.2 8.5C35.5 8.5 40 12.8 40 18.5C40 29.5 24 40 24 40Z" fill="#9A7268" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
+  const DICE_FACES = ["🎲", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
 
   const myCid = Math.random().toString(36).slice(2, 10);
   let myName = localStorage.getItem("zubi_name") || "";
@@ -863,8 +977,12 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   let lastSeq = -1;
   let lastMsgId = 0;
   let lastReactId = 0;
+  let lastAnimId = 0;
   let lastShotId = 0;
+  let lastWinnerAnnounced = null;
   let polling = false;
+  let isAnimating = false;
+  let pendingRenderState = null;
   let currentData = null;
 
   const joinOverlay = document.getElementById("joinOverlay");
@@ -879,8 +997,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
   const dimBtn = document.getElementById("dimBtn");
+  const sfxBtn = document.getElementById("sfxBtn");
 
   nameInput.value = myName;
+
+  function syncSfxBtn() { sfxBtn.textContent = SFX.isOn() ? "🔊 Sound" : "🔇 Muted"; }
+  syncSfxBtn();
+  sfxBtn.addEventListener("click", () => { SFX.toggle(); syncSfxBtn(); });
 
   function setDim(d) {
     document.body.classList.toggle("dim-mode", d);
@@ -888,9 +1011,26 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     localStorage.setItem("zubi_dim", d ? "1" : "0");
   }
   setDim(localStorage.getItem("zubi_dim") === "1");
-  dimBtn.addEventListener("click", () => setDim(!document.body.classList.contains("dim-mode")));
+  dimBtn.addEventListener("click", () => { SFX.click(); setDim(!document.body.classList.contains("dim-mode")); });
 
-  // Build Buddy Picker
+  // Confetti Celebration
+  function launchConfetti() {
+    SFX.win();
+    const cols = ["#F07CA5", "#FFE07D", "#68C39F", "#72AEFA", "#F8A5C2", "#FFFFFF"];
+    for (let i = 0; i < 36; i++) {
+      const p = document.createElement("div");
+      p.className = "confetti-piece";
+      p.style.left = (8 + Math.random() * 84) + "%";
+      p.style.background = cols[i % cols.length];
+      p.style.animationDelay = (Math.random() * 0.45) + "s";
+      p.style.setProperty("--cx", Math.round((Math.random() - 0.5) * 180) + "px");
+      p.style.setProperty("--cr", Math.round((Math.random() - 0.5) * 720) + "deg");
+      floatLayer.appendChild(p);
+      setTimeout(() => p.remove(), 2900);
+    }
+  }
+
+  // Buddy Picker
   const buddyPicker = document.getElementById("buddyPicker");
   BUDDY_LIST.forEach((b) => {
     const el = document.createElement("button");
@@ -898,6 +1038,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     el.className = "pick-item" + (b.id === myAvatar ? " selected" : "");
     el.innerHTML = `${b.svg}<span>${b.label}</span>`;
     el.onclick = () => {
+      SFX.click();
       myAvatar = b.id; localStorage.setItem("zubi_avatar", myAvatar);
       buddyPicker.querySelectorAll(".pick-item").forEach((x) => x.classList.remove("selected"));
       el.classList.add("selected");
@@ -905,12 +1046,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     buddyPicker.appendChild(el);
   });
 
-  // Build Sticker Dock
+  // Sticker Dock
   const stickerDock = document.getElementById("stickerDock");
   Object.entries(STICKERS).forEach(([key, svg]) => {
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "stk-btn"; btn.innerHTML = svg;
     btn.onclick = () => {
+      SFX.sticker();
       spawnFloatingSticker(key);
       if (joined) sendGameAction("react", { sticker: key });
     };
@@ -931,12 +1073,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   document.getElementById("copyBtn").addEventListener("click", async () => {
+    SFX.click();
     const b = document.getElementById("copyBtn");
-    try { await navigator.clipboard.writeText(location.href); b.textContent = "✓ Copied"; setTimeout(() => b.textContent = "🔗 Copy Invite", 1500); }
+    try { await navigator.clipboard.writeText(location.href); b.textContent = "✓ Copied"; setTimeout(() => b.textContent = "🔗 Invite", 1500); }
     catch (_) { prompt("Share game link:", location.href); }
   });
 
-  function addChat(m) {
+  function addChat(m, playSound = false) {
     if (m.sys) {
       const s = document.createElement("div"); s.className = "c-sys"; s.textContent = m.text;
       chatLog.appendChild(s);
@@ -948,8 +1091,25 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       const b = document.createElement("b"); b.textContent = m.name;
       bub.appendChild(b); bub.appendChild(document.createTextNode(m.text));
       row.append(av, bub); chatLog.appendChild(row);
+      if (playSound && m.name !== myName) SFX.chat();
     }
     chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function animateDiceEl(diceEl, finalVal, onDone) {
+    SFX.dice();
+    diceEl.classList.add("rolling");
+    let ticks = 0;
+    const iv = setInterval(() => {
+      diceEl.textContent = DICE_FACES[1 + Math.floor(Math.random() * 6)];
+      ticks += 1;
+      if (ticks >= 7) {
+        clearInterval(iv);
+        diceEl.classList.remove("rolling");
+        diceEl.textContent = DICE_FACES[finalVal] || "🎲";
+        if (onDone) onDone();
+      }
+    }, 58);
   }
 
   async function sendGameAction(action, extra = {}) {
@@ -1005,14 +1165,23 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     });
   }
 
+  function flushPendingRender() {
+    isAnimating = false;
+    if (pendingRenderState) {
+      const next = pendingRenderState;
+      pendingRenderState = null;
+      renderBoard(next);
+    }
+  }
+
   function applyServerData(data) {
     const firstLoad = currentData === null;
     currentData = data;
-    (data.messages || []).forEach((m) => { if (m.id > lastMsgId) { lastMsgId = m.id; addChat(m); } });
+    (data.messages || []).forEach((m) => { if (m.id > lastMsgId) { lastMsgId = m.id; addChat(m, !firstLoad); } });
     (data.reactions || []).forEach((r) => {
       if (r.id > lastReactId) {
         lastReactId = r.id;
-        if (!firstLoad && r.sender !== myCid) spawnFloatingSticker(r.sticker);
+        if (!firstLoad && r.sender !== myCid) { SFX.sticker(); spawnFloatingSticker(r.sticker); }
       }
     });
 
@@ -1024,8 +1193,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       else {
         const wName = (data.players[st.winner] && data.players[st.winner].name) || `Player ${st.winner + 1}`;
         turnText.textContent = `🏆 ${wName} Wins!`;
+        if (!firstLoad && lastWinnerAnnounced !== data.seq) {
+          lastWinnerAnnounced = data.seq;
+          setTimeout(launchConfetti, 350);
+        }
       }
     } else {
+      lastWinnerAnnounced = null;
       const tIdx = st.turn ?? 0;
       const tName = (data.players[tIdx] && data.players[tIdx].name) || `Player ${tIdx + 1}`;
       turnText.textContent = (tIdx === mySeat) ? "• Your Turn" : `• ${tName}'s Turn`;
@@ -1033,9 +1207,21 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
     if (data.seq !== lastSeq) {
       lastSeq = data.seq;
+      if (firstLoad) {
+        if (st.anim?.id) lastAnimId = st.anim.id;
+        if (st.lastShot?.id) lastShotId = st.lastShot.id;
+        renderBoard(st);
+        return;
+      }
+
       if (GAME_TYPE === "carrom" && st.lastShot && st.lastShot.id > lastShotId && st.lastShot.shooter !== myCid) {
         lastShotId = st.lastShot.id;
         animateRemoteCarromShot(st.lastShot);
+        return;
+      }
+
+      if (isAnimating) {
+        pendingRenderState = st;
       } else {
         renderBoard(st);
       }
@@ -1043,18 +1229,22 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   function canAct(st) {
-    return mySeat >= 0 && (st.winner === null || st.winner === undefined) && st.turn === mySeat;
+    return !isAnimating && mySeat >= 0 && (st.winner === null || st.winner === undefined) && st.turn === mySeat;
   }
 
-  // ==================== 1. TIC-TAC-TOE (Pink Bow vs Cocoa Heart) ====================
+  // ==================== 1. TIC-TAC-TOE (Spring Pop + Sound) ====================
   function renderTTT(st) {
     boardStage.innerHTML = "";
+    const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
+    if (anim) { lastAnimId = anim.id; SFX.place(); }
+
     const wrap = document.createElement("div"); wrap.className = "ttt-wrap";
     const grid = document.createElement("div"); grid.className = "ttt-grid";
     const winSet = new Set(st.winLine || []);
     (st.board || Array(9).fill(null)).forEach((val, idx) => {
       const cell = document.createElement("div");
-      cell.className = "ttt-cell" + (winSet.has(idx) ? " win" : "");
+      const isNew = anim && anim.idx === idx;
+      cell.className = "ttt-cell" + (winSet.has(idx) ? " win" : "") + (isNew ? " pop-in" : "");
       cell.innerHTML = val === 0 ? TTT_BOW : (val === 1 ? TTT_HEART : "");
       cell.onclick = () => {
         if (!canAct(st) || val !== null) return;
@@ -1067,7 +1257,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         if (winner === null && nb.every((x) => x !== null)) winner = -1;
         const scores = [...(st.scores || [0, 0])];
         if (winner === 0 || winner === 1) scores[winner] += 1;
-        sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, winLine, scores } });
+        sendGameAction("state", {
+          state: { ...st, board: nb, turn: 1 - mySeat, winner, winLine, scores, anim: { id: Date.now(), idx, p: mySeat } }
+        });
       };
       grid.appendChild(cell);
     });
@@ -1075,9 +1267,15 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     boardStage.appendChild(wrap);
   }
 
-  // ==================== 2. CONNECT 4 (With 1-7 Column Bar) ====================
+  // ==================== 2. CONNECT 4 (Gravity Bounce Drop + Sound) ====================
   function renderC4(st) {
     boardStage.innerHTML = "";
+    const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
+    if (anim) {
+      lastAnimId = anim.id;
+      setTimeout(() => SFX.drop(), 260);
+    }
+
     const wrap = document.createElement("div"); wrap.className = "c4-wrap";
     const nums = document.createElement("div"); nums.className = "c4-nums";
     const b = st.board;
@@ -1102,7 +1300,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       if (winner === null && nb[0].every((x) => x !== null)) winner = -1;
       const scores = [...(st.scores || [0, 0])];
       if (winner === 0 || winner === 1) scores[winner] += 1;
-      sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, winCells, scores } });
+      sendGameAction("state", {
+        state: { ...st, board: nb, turn: 1 - mySeat, winner, winCells, scores, anim: { id: Date.now(), r: dropR, c, p: mySeat } }
+      });
     }
 
     for (let c = 0; c < 7; c++) {
@@ -1114,20 +1314,27 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     const winSet = new Set((st.winCells || []).map((x) => `${x[0]},${x[1]}`));
     for (let r = 0; r < 6; r++) {
       for (let c = 0; c < 7; c++) {
-        const cell = document.createElement("div");
+        const slot = document.createElement("div"); slot.className = "c4-slot";
         const v = b[r][c];
-        cell.className = "c4-cell" + (v === 0 ? " p0" : (v === 1 ? " p1" : "")) + (winSet.has(`${r},${c}`) ? " win" : "");
-        cell.onclick = () => dropCol(c);
-        grid.appendChild(cell);
+        if (v !== null) {
+          const disc = document.createElement("div");
+          const isDrop = anim && anim.r === r && anim.c === c;
+          disc.className = "c4-disc " + (v === 0 ? "p0" : "p1") + (winSet.has(`${r},${c}`) ? " win" : "") + (isDrop ? " dropping" : "");
+          if (isDrop) disc.style.setProperty("--drop-y", `-${(r + 1.4) * 116}%`);
+          slot.appendChild(disc);
+        }
+        slot.onclick = () => dropCol(c);
+        grid.appendChild(slot);
       }
     }
     wrap.append(nums, grid);
     boardStage.appendChild(wrap);
   }
 
-  // ==================== 3. SAANP SEEDHI ====================
+  // ==================== 3. SAANP SEEDHI (Hop + Ladder Climb + Snake Slide) ====================
   const LADDERS = { 4: 25, 13: 46, 33: 49, 42: 63, 50: 69, 62: 81, 74: 92 };
   const SNAKES = { 27: 5, 40: 3, 43: 18, 54: 31, 66: 45, 76: 58, 89: 53, 99: 41 };
+  const SNAKE_LIST = Object.entries(SNAKES);
 
   function tileXY(num, S) {
     const idx = num - 1, rBot = Math.floor(idx / 10), colRaw = idx % 10;
@@ -1136,21 +1343,18 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     return { x: col * C + C / 2, y: row * C + C / 2 };
   }
 
-  function renderSnakes(st) {
-    boardStage.innerHTML = "";
-    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 500; cv.height = 500;
-    const ctx = cv.getContext("2d"), S = 500, C = S / 10;
-
+  function drawSnakesCanvas(ctx, positions, pCount, overrideTok = null, sparkles = []) {
+    const S = 500, C = S / 10;
     for (let n = 1; n <= 100; n++) {
       const p = tileXY(n, S), x = p.x - C / 2, y = p.y - C / 2;
       ctx.fillStyle = ((Math.floor(y / C) + Math.floor(x / C)) % 2 === 0) ? "#FFF7F9" : "#FCE6EE";
       ctx.fillRect(x, y, C, C);
-      ctx.strokeStyle = "#F0C8D6"; ctx.strokeRect(x, y, C, C);
-      ctx.fillStyle = "#8C6D77"; ctx.font = "700 11px Nunito, sans-serif";
+      ctx.strokeStyle = "#F0C8D6"; ctx.lineWidth = 1; ctx.strokeRect(x, y, C, C);
+      ctx.fillStyle = "#8C6D77"; ctx.font = "700 11px Nunito, sans-serif"; ctx.textAlign = "left";
       ctx.fillText(String(n), x + 4, y + 14);
     }
 
-    // Wooden Ladders
+    // Ladders
     Object.entries(LADDERS).forEach(([a, b]) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
       const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy);
@@ -1165,8 +1369,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       }
     });
 
-    // Cute Smiling Pastel Snakes
-    Object.entries(SNAKES).forEach(([a, b], idx) => {
+    // Snakes
+    SNAKE_LIST.forEach(([a, b], idx) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
       const mx = (p1.x + p2.x) / 2 + (idx % 2 === 0 ? 26 : -26), my = (p1.y + p2.y) / 2 - 12;
       const col = idx % 2 === 0 ? "#6EC5A0" : "#EC8AA9";
@@ -1180,44 +1384,153 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.beginPath(); ctx.arc(p1.x - 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.arc(p1.x + 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.fill();
     });
 
+    // Tokens
+    for (let i = 0; i < Math.min(4, pCount); i++) {
+      let cx, cy, r = 9.5;
+      if (overrideTok && overrideTok.p === i) {
+        cx = overrideTok.x; cy = overrideTok.y; r = overrideTok.r || 11;
+      } else {
+        const pt = tileXY(Math.max(1, positions[i] || 1), S), off = [[-9,-7],[9,-7],[-9,9],[9,9]][i];
+        cx = pt.x + off[0]; cy = pt.y + off[1];
+      }
+      ctx.fillStyle = "rgba(70,49,56,0.18)";
+      ctx.beginPath(); ctx.ellipse(cx, cy + 7, r * 0.85, 4, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = PLAYER_COLORS[i]; ctx.strokeStyle = "#463138"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#FFF"; ctx.font = "800 9.5px Nunito"; ctx.textAlign = "center";
+      ctx.fillText(String(i + 1), cx, cy + 3.2);
+    }
+
+    // Sparkles
+    sparkles.forEach((sp) => {
+      ctx.fillStyle = sp.c;
+      ctx.globalAlpha = sp.a;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function renderSnakes(st) {
+    boardStage.innerHTML = "";
+    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 500; cv.height = 500;
+    const ctx = cv.getContext("2d");
     const pos = st.positions || [1, 1, 1, 1];
     const pCount = Math.max(2, currentData?.players?.length || 2);
-    for (let i = 0; i < Math.min(4, pCount); i++) {
-      const pt = tileXY(Math.max(1, pos[i] || 1), S), off = [[-9,-7],[9,-7],[-9,9],[9,9]][i];
-      ctx.fillStyle = PLAYER_COLORS[i]; ctx.strokeStyle = "#463138"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(pt.x + off[0], pt.y + off[1], 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#FFF"; ctx.font = "800 9px Nunito"; ctx.textAlign = "center";
-      ctx.fillText(String(i + 1), pt.x + off[0], pt.y + off[1] + 3);
-    }
     boardStage.appendChild(cv);
 
     const strip = document.createElement("div"); strip.className = "action-strip";
     const dice = document.createElement("div"); dice.className = "dice-box";
-    dice.textContent = st.dice ? ["","⚀","⚁","⚂","⚃","⚄","⚅"][st.dice] : "🎲";
+    dice.textContent = st.dice ? DICE_FACES[st.dice] : "🎲";
     const rollBtn = document.createElement("button"); rollBtn.className = "primary"; rollBtn.textContent = "Roll Dice 🎲";
     rollBtn.disabled = !canAct(st);
     rollBtn.onclick = () => {
+      if (!canAct(st)) return;
+      rollBtn.disabled = true;
       const pTotal = Math.max(2, Math.min(4, currentData.players.length));
       const d = 1 + Math.floor(Math.random() * 6);
-      const npos = [...pos];
-      let nextPos = (npos[mySeat] || 1) + d;
-      let note = `${myName} rolled ${d}`;
-      if (nextPos <= 100) {
-        if (LADDERS[nextPos]) { note += ` • Ladder to ${LADDERS[nextPos]}! 🪜`; nextPos = LADDERS[nextPos]; }
-        else if (SNAKES[nextPos]) { note += ` • Snake to ${SNAKES[nextPos]}! 🐍`; nextPos = SNAKES[nextPos]; }
-        npos[mySeat] = nextPos;
-      } else note += " (need exact 100!)";
-      const winner = npos[mySeat] === 100 ? mySeat : null;
-      const nextTurn = (d === 6 && winner === null) ? mySeat : ((mySeat + 1) % pTotal);
-      sendGameAction("state", { state: { ...st, positions: npos, dice: d, turn: nextTurn, winner, note } });
+      const from = pos[mySeat] || 1;
+      animateDiceEl(dice, d, () => {
+        const npos = [...pos];
+        let mid = from + d, nextPos = mid, kind = null;
+        let note = `${myName} rolled ${d}`;
+        if (mid <= 100) {
+          if (LADDERS[mid]) { note += ` • Ladder to ${LADDERS[mid]}! 🪜`; nextPos = LADDERS[mid]; kind = "ladder"; }
+          else if (SNAKES[mid]) { note += ` • Snake to ${SNAKES[mid]}! 🐍`; nextPos = SNAKES[mid]; kind = "snake"; }
+          npos[mySeat] = nextPos;
+        } else {
+          mid = from; nextPos = from; note += " (need exact 100!)";
+        }
+        const winner = npos[mySeat] === 100 ? mySeat : null;
+        const nextTurn = (d === 6 && winner === null) ? mySeat : ((mySeat + 1) % pTotal);
+        sendGameAction("state", {
+          state: { ...st, positions: npos, dice: d, turn: nextTurn, winner, note, anim: { id: Date.now(), p: mySeat, from, mid, to: nextPos, kind, dice: d } }
+        });
+      });
     };
     const info = document.createElement("span"); info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
     info.textContent = st.note || "Roll 6 for a bonus turn!";
     strip.append(dice, rollBtn, info);
     boardStage.appendChild(strip);
+
+    const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
+    if (anim && anim.to !== anim.from) {
+      lastAnimId = anim.id;
+      isAnimating = true;
+      rollBtn.disabled = true;
+      const startPos = [...pos]; startPos[anim.p] = anim.from;
+      const off = [[-9,-7],[9,-7],[-9,9],[9,9]][anim.p];
+
+      function runHopSteps() {
+        const steps = [];
+        for (let n = anim.from; n <= anim.mid; n++) {
+          const pt = tileXY(n, 500);
+          steps.push({ x: pt.x + off[0], y: pt.y + off[1] });
+        }
+        let seg = 0, segStart = performance.now();
+        const segDur = 145;
+        function frame(now) {
+          const u = Math.min(1, (now - segStart) / segDur);
+          const a = steps[seg], b = steps[seg + 1] || a;
+          const x = a.x + (b.x - a.x) * u;
+          const y = a.y + (b.y - a.y) * u - Math.sin(u * Math.PI) * 18;
+          drawSnakesCanvas(ctx, startPos, pCount, { p: anim.p, x, y, r: 11.5 });
+          if (u < 1) { requestAnimationFrame(frame); return; }
+          SFX.hop(seg);
+          seg += 1;
+          if (seg < steps.length - 1) { segStart = performance.now(); requestAnimationFrame(frame); return; }
+
+          // Ladder or Snake Glide
+          if (anim.kind === "ladder" || anim.kind === "snake") {
+            setTimeout(() => {
+              const p1 = tileXY(anim.mid, 500), p2 = tileXY(anim.to, 500);
+              const isLadder = anim.kind === "ladder";
+              if (isLadder) SFX.ladder(); else SFX.snake();
+              const sIdx = SNAKE_LIST.findIndex(([k]) => Number(k) === anim.mid);
+              const mx = (p1.x + p2.x) / 2 + (sIdx % 2 === 0 ? 26 : -26), my = (p1.y + p2.y) / 2 - 12;
+              const gStart = performance.now(), gDur = isLadder ? 560 : 660;
+              function glide(tNow) {
+                const t = Math.min(1, (tNow - gStart) / gDur);
+                const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+                let gx, gy;
+                if (isLadder) {
+                  gx = p1.x + (p2.x - p1.x) * ease; gy = p1.y + (p2.y - p1.y) * ease;
+                } else {
+                  const inv = 1 - ease;
+                  gx = inv * inv * p1.x + 2 * inv * ease * mx + ease * ease * p2.x;
+                  gy = inv * inv * p1.y + 2 * inv * ease * my + ease * ease * p2.y;
+                }
+                const sparks = Array.from({ length: 5 }, (_, k) => ({
+                  x: gx + (Math.random() - 0.5) * 26, y: gy + (Math.random() - 0.5) * 26,
+                  r: 2.5 + Math.random() * 2.5, c: isLadder ? "#FFD166" : "#F07CA5", a: 1 - t * 0.7
+                }));
+                drawSnakesCanvas(ctx, startPos, pCount, { p: anim.p, x: gx + off[0], y: gy + off[1], r: 12 }, sparks);
+                if (t < 1) requestAnimationFrame(glide);
+                else {
+                  drawSnakesCanvas(ctx, pos, pCount);
+                  rollBtn.disabled = !canAct(st);
+                  flushPendingRender();
+                }
+              }
+              requestAnimationFrame(glide);
+            }, 140);
+          } else {
+            drawSnakesCanvas(ctx, pos, pCount);
+            flushPendingRender();
+            rollBtn.disabled = !canAct(st);
+          }
+        }
+        requestAnimationFrame(frame);
+      }
+
+      // Remote player also sees dice tumble before hops!
+      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, runHopSteps);
+      else runHopSteps();
+    } else {
+      drawSnakesCanvas(ctx, pos, pCount);
+    }
   }
 
-  // ==================== 4. LUDO (Pastel Cozy Board + Cute Pawns) ====================
+  // ==================== 4. LUDO (Dice Tumble + Tile-by-Tile Hop + Capture Flight) ====================
   const LUDO_TRACK = [
     [6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
     [1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
@@ -1240,35 +1553,45 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   const LUDO_SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
   const LUDO_YARD_BG = ["#FBCFE0", "#C5EBD7", "#C6E0FF", "#FDE7A2"];
 
-  function ludoTokenCoord(pIdx, tIdx, val) {
-    if (val === -1) return LUDO_BASES[pIdx][tIdx];
-    if (val >= 0 && val <= 50) return LUDO_TRACK[(LUDO_START[pIdx] + val) % 52];
-    return LUDO_HOME_PATH[pIdx][Math.min(5, val - 51)];
+  function ludoTokenXY(pIdx, tIdx, val) {
+    const C = 480 / 15;
+    let rc;
+    if (val === -1) rc = LUDO_BASES[pIdx][tIdx];
+    else if (val >= 0 && val <= 50) rc = LUDO_TRACK[(LUDO_START[pIdx] + val) % 52];
+    else rc = LUDO_HOME_PATH[pIdx][Math.min(5, val - 51)];
+    const [r, c] = rc;
+    return {
+      x: (val === -1 ? c * C : c * C + C / 2) + ((tIdx % 2) * 4 - 2),
+      y: (val === -1 ? r * C : r * C + C / 2) + (Math.floor(tIdx / 2) * 4 - 2)
+    };
   }
+
   function ludoMovable(tokens, pIdx, dice) {
     const res = [];
     tokens[pIdx].forEach((v, ti) => { if ((v === -1 && dice === 6) || (v >= 0 && v + dice <= 56)) res.push(ti); });
     return res;
   }
 
-  function drawCutePawn(ctx, cx, cy, color, glowing) {
+  function drawCutePawn(ctx, cx, cy, color, glowing, scale = 1) {
     ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = "rgba(70,49,56,0.16)";
+    ctx.beginPath(); ctx.ellipse(0, 9.5, 8, 3.2, 0, 0, Math.PI * 2); ctx.fill();
     if (glowing) {
-      ctx.strokeStyle = "#463138"; ctx.lineWidth = 3.5;
-      ctx.beginPath(); ctx.arc(cx, cy, 13.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "#463138"; ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.arc(0, 0, 13.5, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.fillStyle = color; ctx.strokeStyle = "#463138"; ctx.lineWidth = 1.9;
-    ctx.beginPath(); ctx.moveTo(cx - 8, cy + 9); ctx.quadraticCurveTo(cx, cy - 2, cx + 8, cy + 9); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx, cy - 3.5, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-8, 9); ctx.quadraticCurveTo(0, -2, 8, 9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -3.5, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.beginPath(); ctx.arc(cx - 2, cy - 5, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-2, -5, 1.8, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 
-  function renderLudo(st) {
-    boardStage.innerHTML = "";
-    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 480; cv.height = 480;
-    const ctx = cv.getContext("2d"), C = 480 / 15;
+  function drawLudoBoard(ctx, tokens, pTotal, movable, myP, overrides = {}, sparks = []) {
+    const C = 480 / 15;
     ctx.fillStyle = "#FFFDF9"; ctx.fillRect(0, 0, 480, 480);
 
     [[0,0,0],[0,9,1],[9,9,2],[9,0,3]].forEach(([r, c, pi]) => {
@@ -1301,88 +1624,193 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       });
     });
 
-    // 4 Center Pastel Triangles
     const cx = 7.5 * C, cy = 7.5 * C;
-    const tris = [
-      [[6*C,6*C],[6*C,9*C],LUDO_YARD_BG[0]],
-      [[6*C,6*C],[9*C,6*C],LUDO_YARD_BG[1]],
-      [[9*C,6*C],[9*C,9*C],LUDO_YARD_BG[2]],
-      [[6*C,9*C],[9*C,9*C],LUDO_YARD_BG[3]]
-    ];
-    tris.forEach(([a, b, col]) => {
+    [[[6*C,6*C],[6*C,9*C],LUDO_YARD_BG[0]],[[6*C,6*C],[9*C,6*C],LUDO_YARD_BG[1]],[[9*C,6*C],[9*C,9*C],LUDO_YARD_BG[2]],[[6*C,9*C],[9*C,9*C],LUDO_YARD_BG[3]]].forEach(([a, b, col]) => {
       ctx.fillStyle = col; ctx.strokeStyle = "#A68590"; ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.closePath(); ctx.fill(); ctx.stroke();
     });
 
-    const pTotal = Math.max(2, Math.min(4, currentData?.players?.length || 2));
-    const movable = (canAct(st) && st.phase === "move") ? ludoMovable(st.tokens, mySeat, st.dice) : [];
     const hitSpots = [];
-
+    const delayed = [];
     for (let p = 0; p < pTotal; p++) {
-      st.tokens[p].forEach((val, ti) => {
-        const [r, c] = ludoTokenCoord(p, ti, val);
-        const px = (val === -1 ? c * C : c * C + C / 2) + ((ti % 2) * 4 - 2);
-        const py = (val === -1 ? r * C : r * C + C / 2) + (Math.floor(ti / 2) * 4 - 2);
-        const isMov = (p === mySeat && movable.includes(ti));
-        drawCutePawn(ctx, px, py, PLAYER_COLORS[p], isMov);
-        if (isMov) hitSpots.push({ ti, cx: px, cy: py });
+      tokens[p].forEach((val, ti) => {
+        const key = `${p},${ti}`;
+        if (overrides[key]) { delayed.push({ p, ...overrides[key] }); return; }
+        const pt = ludoTokenXY(p, ti, val);
+        const isMov = (p === myP && movable.includes(ti));
+        drawCutePawn(ctx, pt.x, pt.y, PLAYER_COLORS[p], isMov);
+        if (isMov) hitSpots.push({ ti, cx: pt.x, cy: pt.y });
       });
     }
+    delayed.forEach((d) => drawCutePawn(ctx, d.x, d.y, PLAYER_COLORS[d.p], false, d.scale || 1.15));
+
+    sparks.forEach((sp) => {
+      ctx.fillStyle = sp.c; ctx.globalAlpha = sp.a;
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+    return hitSpots;
+  }
+
+  function renderLudo(st) {
+    boardStage.innerHTML = "";
+    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 480; cv.height = 480;
+    const ctx = cv.getContext("2d");
+    const pTotal = Math.max(2, Math.min(4, currentData?.players?.length || 2));
+    const movable = (canAct(st) && st.phase === "move") ? ludoMovable(st.tokens, mySeat, st.dice) : [];
+    let hitSpots = [];
+    boardStage.appendChild(cv);
+
+    const strip = document.createElement("div"); strip.className = "action-strip";
+    const dice = document.createElement("div"); dice.className = "dice-box";
+    dice.textContent = st.dice ? DICE_FACES[st.dice] : "🎲";
+    const rollBtn = document.createElement("button"); rollBtn.className = "primary";
+    rollBtn.textContent = (st.phase === "move" && canAct(st)) ? "Tap a Highlighted Pawn" : "Roll Dice 🎲";
+    rollBtn.disabled = !canAct(st) || st.phase !== "roll";
+    const info = document.createElement("span"); info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
+    info.textContent = st.note || "Roll 6 to bring a pawn out!";
+    strip.append(dice, rollBtn, info);
+    boardStage.appendChild(strip);
 
     function executeLudoMove(ti, diceVal) {
       const ntok = st.tokens.map((arr) => [...arr]);
-      const v = ntok[mySeat][ti];
-      const nextV = (v === -1) ? 0 : (v + diceVal);
+      const fromV = ntok[mySeat][ti];
+      const nextV = (fromV === -1) ? 0 : (fromV + diceVal);
       ntok[mySeat][ti] = nextV;
-      let captured = false;
+      const capturedList = [];
       if (nextV >= 0 && nextV <= 50) {
         const gCell = (LUDO_START[mySeat] + nextV) % 52;
         if (!LUDO_SAFE.has(gCell)) {
           for (let op = 0; op < pTotal; op++) {
             if (op === mySeat) continue;
             ntok[op].forEach((ov, oti) => {
-              if (ov >= 0 && ov <= 50 && ((LUDO_START[op] + ov) % 52) === gCell) { ntok[op][oti] = -1; captured = true; }
+              if (ov >= 0 && ov <= 50 && ((LUDO_START[op] + ov) % 52) === gCell) {
+                capturedList.push({ p: op, ti: oti, from: ov });
+                ntok[op][oti] = -1;
+              }
             });
           }
         }
       }
       const winner = ntok[mySeat].every((x) => x === 56) ? mySeat : null;
-      const bonus = (diceVal === 6 || captured || nextV === 56) && winner === null;
+      const bonus = (diceVal === 6 || capturedList.length > 0 || nextV === 56) && winner === null;
       const nextTurn = bonus ? mySeat : ((mySeat + 1) % pTotal);
-      const note = captured ? `${myName} captured a token! 💥 Bonus roll!` : (bonus ? `${myName} gets a bonus roll! ✨` : `${myName} moved`);
-      sendGameAction("state", { state: { ...st, dice: diceVal, tokens: ntok, phase: "roll", turn: nextTurn, winner, note } });
+      const note = capturedList.length ? `${myName} captured a pawn! 💥 Bonus roll!` : (bonus ? `${myName} gets a bonus roll! ✨` : `${myName} moved`);
+      sendGameAction("state", {
+        state: {
+          ...st, dice: diceVal, tokens: ntok, phase: "roll", turn: nextTurn, winner, note,
+          anim: { id: Date.now(), p: mySeat, ti, from: fromV, to: nextV, captured: capturedList, dice: diceVal }
+        }
+      });
     }
 
+    rollBtn.onclick = () => {
+      if (!canAct(st) || st.phase !== "roll") return;
+      rollBtn.disabled = true;
+      const d = 1 + Math.floor(Math.random() * 6);
+      animateDiceEl(dice, d, () => {
+        const mov = ludoMovable(st.tokens, mySeat, d);
+        if (mov.length === 0) {
+          sendGameAction("state", {
+            state: { ...st, dice: d, phase: "roll", turn: (mySeat + 1) % pTotal, note: `${myName} rolled ${d} (no move)`, anim: { id: Date.now(), p: mySeat, ti: -1, dice: d } }
+          });
+        } else if (mov.length === 1) {
+          executeLudoMove(mov[0], d);
+        } else {
+          sendGameAction("state", {
+            state: { ...st, dice: d, phase: "move", note: `${myName} rolled ${d} — pick a pawn!`, anim: { id: Date.now(), p: mySeat, ti: -1, dice: d } }
+          });
+        }
+      });
+    };
+
     cv.onclick = (e) => {
-      if (!hitSpots.length) return;
+      if (!hitSpots.length || isAnimating) return;
       const rect = cv.getBoundingClientRect();
       const x = (e.clientX - rect.left) * (480 / rect.width), y = (e.clientY - rect.top) * (480 / rect.height);
-      let best = null, bestD = 32;
+      let best = null, bestD = 34;
       hitSpots.forEach((h) => { const d = Math.hypot(h.cx - x, h.cy - y); if (d < bestD) { bestD = d; best = h.ti; } });
       if (best !== null) executeLudoMove(best, st.dice);
     };
-    boardStage.appendChild(cv);
 
-    const strip = document.createElement("div"); strip.className = "action-strip";
-    const dice = document.createElement("div"); dice.className = "dice-box";
-    dice.textContent = st.dice ? ["","⚀","⚁","⚂","⚃","⚄","⚅"][st.dice] : "🎲";
-    const rollBtn = document.createElement("button"); rollBtn.className = "primary";
-    rollBtn.textContent = (st.phase === "move" && canAct(st)) ? "Tap a Highlighted Pawn" : "Roll Dice 🎲";
-    rollBtn.disabled = !canAct(st) || st.phase !== "roll";
-    rollBtn.onclick = () => {
-      const d = 1 + Math.floor(Math.random() * 6);
-      const mov = ludoMovable(st.tokens, mySeat, d);
-      if (mov.length === 0) sendGameAction("state", { state: { ...st, dice: d, phase: "roll", turn: (mySeat + 1) % pTotal, note: `${myName} rolled ${d} (no move)` } });
-      else if (mov.length === 1) executeLudoMove(mov[0], d);
-      else sendGameAction("state", { state: { ...st, dice: d, phase: "move", note: `${myName} rolled ${d} — pick a pawn!` } });
-    };
-    const info = document.createElement("span"); info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
-    info.textContent = st.note || "Roll 6 to bring a pawn out!";
-    strip.append(dice, rollBtn, info);
-    boardStage.appendChild(strip);
+    const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
+    if (anim) {
+      lastAnimId = anim.id;
+      if (anim.ti === -1) {
+        hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
+        if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice);
+        return;
+      }
+
+      isAnimating = true;
+      rollBtn.disabled = true;
+      const baseTokens = st.tokens.map((arr) => [...arr]);
+      baseTokens[anim.p][anim.ti] = anim.from;
+      (anim.captured || []).forEach((cap) => { baseTokens[cap.p][cap.ti] = cap.from; });
+
+      const waypoints = [];
+      if (anim.from === -1) {
+        waypoints.push(ludoTokenXY(anim.p, anim.ti, -1), ludoTokenXY(anim.p, anim.ti, 0));
+      } else {
+        for (let v = anim.from; v <= anim.to; v++) waypoints.push(ludoTokenXY(anim.p, anim.ti, v));
+      }
+
+      function startHop() {
+        let seg = 0, segStart = performance.now();
+        const segDur = anim.from === -1 ? 260 : 140;
+        function frame(now) {
+          const u = Math.min(1, (now - segStart) / segDur);
+          const a = waypoints[seg], b = waypoints[seg + 1] || a;
+          const x = a.x + (b.x - a.x) * u;
+          const y = a.y + (b.y - a.y) * u - Math.sin(u * Math.PI) * 16;
+          drawLudoBoard(ctx, baseTokens, pTotal, [], mySeat, { [`${anim.p},${anim.ti}`]: { x, y, scale: 1.18 } });
+          if (u < 1) { requestAnimationFrame(frame); return; }
+          SFX.hop(seg);
+          seg += 1;
+          if (seg < waypoints.length - 1) { segStart = performance.now(); requestAnimationFrame(frame); return; }
+
+          // Capture Flight Back to Base!
+          if (anim.captured && anim.captured.length) {
+            SFX.capture();
+            const cap = anim.captured[0];
+            const cFrom = ludoTokenXY(cap.p, cap.ti, cap.from);
+            const cTo = ludoTokenXY(cap.p, cap.ti, -1);
+            baseTokens[anim.p][anim.ti] = anim.to;
+            const fStart = performance.now(), fDur = 460;
+            function flyBack(tNow) {
+              const t = Math.min(1, (tNow - fStart) / fDur);
+              const x2 = cFrom.x + (cTo.x - cFrom.x) * t;
+              const y2 = cFrom.y + (cTo.y - cFrom.y) * t - Math.sin(t * Math.PI) * 42;
+              const sparks = Array.from({ length: 8 }, (_, k) => {
+                const ang = (k / 8) * Math.PI * 2;
+                return { x: cFrom.x + Math.cos(ang) * t * 34, y: cFrom.y + Math.sin(ang) * t * 34, r: 3.5 * (1 - t), c: "#F07CA5", a: 1 - t };
+              });
+              drawLudoBoard(ctx, baseTokens, pTotal, [], mySeat, { [`${cap.p},${cap.ti}`]: { x: x2, y: y2, scale: 1.1 } }, sparks);
+              if (t < 1) requestAnimationFrame(flyBack);
+              else {
+                hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
+                flushPendingRender();
+                rollBtn.disabled = !canAct(st) || st.phase !== "roll";
+              }
+            }
+            requestAnimationFrame(flyBack);
+          } else {
+            hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
+            flushPendingRender();
+            rollBtn.disabled = !canAct(st) || st.phase !== "roll";
+          }
+        }
+        requestAnimationFrame(frame);
+      }
+
+      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, startHop);
+      else startHop();
+    } else {
+      hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
+    }
   }
 
-  // ==================== 5. CHESS (With A-H / 1-8 Coordinates) ====================
+  // ==================== 5. CHESS (Smooth Gliding Piece + Sound) ====================
   const CHESS_GLYPH = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙", k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
   let chessSel = null;
   function isWhiteP(ch) { return ch && ch === ch.toUpperCase(); }
@@ -1445,6 +1873,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
   function renderChess(st) {
     boardStage.innerHTML = "";
+    const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
+    if (anim) lastAnimId = anim.id;
+
     const outer = document.createElement("div"); outer.className = "chess-outer";
     const mid = document.createElement("div"); mid.className = "chess-mid";
     const flip = (mySeat === 1);
@@ -1459,6 +1890,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     const b = st.board;
     const legal = chessSel ? chessLegalMoves(b, chessSel[0], chessSel[1]) : [];
     const legalMap = new Set(legal.map(([r, c]) => `${r},${c}`));
+    const lm = st.lastMove;
+    let fromSqEl = null, toSqEl = null, toPieceEl = null;
 
     for (let vi = 0; vi < 8; vi++) {
       for (let vj = 0; vj < 8; vj++) {
@@ -1466,21 +1899,34 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         const sq = document.createElement("div"), p = b[r][c];
         const isSel = chessSel && chessSel[0] === r && chessSel[1] === c;
         const isLeg = legalMap.has(`${r},${c}`);
+        const isLM = lm && ((lm.fr === r && lm.fc === c) || (lm.tr === r && lm.tc === c));
         sq.className = "ch-sq " + ((r + c) % 2 === 0 ? "light" : "dark")
-          + (isSel ? " sel" : "") + (isLeg ? (p ? " cap" : " hint") : "");
+          + (isLM ? " last-mv" : "") + (isSel ? " sel" : "") + (isLeg ? (p ? " cap" : " hint") : "");
+
         if (p) {
-          const sp = document.createElement("span"); sp.className = isWhiteP(p) ? "pc-w" : "pc-b";
-          sp.textContent = CHESS_GLYPH[p]; sq.appendChild(sp);
+          const sp = document.createElement("span");
+          sp.className = isWhiteP(p) ? "pc-w" : "pc-b";
+          sp.textContent = CHESS_GLYPH[p];
+          if (anim && anim.tr === r && anim.tc === c) {
+            sp.style.visibility = "hidden";
+            toPieceEl = sp;
+          }
+          sq.appendChild(sp);
         }
+        if (anim && anim.fr === r && anim.fc === c) fromSqEl = sq;
+        if (anim && anim.tr === r && anim.tc === c) toSqEl = sq;
+
         sq.onclick = () => {
           if (!canAct(st)) return;
           const myWhite = (mySeat === 0);
           if (chessSel && legalMap.has(`${r},${c}`)) {
             const nb = b.map((row) => [...row]);
+            const captured = !!nb[r][c];
             let movedP = nb[chessSel[0]][chessSel[1]];
             if (movedP === "P" && r === 0) movedP = "Q";
             if (movedP === "p" && r === 7) movedP = "q";
             nb[r][c] = movedP; nb[chessSel[0]][chessSel[1]] = "";
+            const fr = chessSel[0], fc = chessSel[1];
             chessSel = null;
             const oppWhite = !myWhite;
             let oppHas = false;
@@ -1490,9 +1936,18 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
             const inChk = isKingInCheck(nb, oppWhite);
             let winner = null, note = inChk ? "Check! 👑" : "";
             if (!oppHas) { winner = inChk ? mySeat : -1; note = inChk ? "Checkmate! 🏆" : "Stalemate!"; }
-            sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, note } });
-          } else if (p && isWhiteP(p) === myWhite) { chessSel = [r, c]; renderChess(st); }
-          else { chessSel = null; renderChess(st); }
+            sendGameAction("state", {
+              state: {
+                ...st, board: nb, turn: 1 - mySeat, winner, note,
+                lastMove: { fr, fc, tr: r, tc: c },
+                anim: { id: Date.now(), fr, fc, tr: r, tc: c, piece: movedP, captured, check: inChk }
+              }
+            });
+          } else if (p && isWhiteP(p) === myWhite) {
+            SFX.click(); chessSel = [r, c]; renderChess(st);
+          } else {
+            chessSel = null; renderChess(st);
+          }
         };
         grid.appendChild(sq);
       }
@@ -1512,33 +1967,57 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       n.textContent = st.note;
       boardStage.appendChild(n);
     }
+
+    // Smooth Glide Animation for the Moved Chess Piece
+    if (anim && fromSqEl && toSqEl && toPieceEl) {
+      isAnimating = true;
+      const gRect = grid.getBoundingClientRect();
+      const fRect = fromSqEl.getBoundingClientRect();
+      const tRect = toSqEl.getBoundingClientRect();
+      const fly = document.createElement("div");
+      fly.className = "chess-fly " + (isWhiteP(anim.piece) ? "pc-w" : "pc-b");
+      fly.textContent = CHESS_GLYPH[anim.piece];
+      fly.style.width = fRect.width + "px";
+      fly.style.height = fRect.height + "px";
+      fly.style.left = (fRect.left - gRect.left) + "px";
+      fly.style.top = (fRect.top - gRect.top) + "px";
+      grid.appendChild(fly);
+
+      const dx = tRect.left - fRect.left, dy = tRect.top - fRect.top;
+      requestAnimationFrame(() => {
+        fly.style.transform = `translate(${dx}px, ${dy}px) scale(1.12)`;
+      });
+      setTimeout(() => {
+        if (anim.captured) SFX.capture(); else SFX.chessMove();
+        if (anim.check) setTimeout(() => SFX.check(), 110);
+        fly.remove();
+        toPieceEl.style.visibility = "visible";
+        flushPendingRender();
+      }, 290);
+    }
   }
 
-  // ==================== 6. CARROM (Mandala Cozy Wood Board + Clean Physics) ====================
+  // ==================== 6. CARROM (Physics + Wood Clack Sound + Pocket Sparks) ====================
   let carromAnim = null;
   let carromSliderX = 240;
-  let activeCarromDrag = null; // Prevents duplicate window listeners on re-render
+  let activeCarromDrag = null;
 
   window.addEventListener("mousemove", (e) => { if (activeCarromDrag) activeCarromDrag.move(e); });
   window.addEventListener("mouseup", () => { if (activeCarromDrag) activeCarromDrag.end(); });
   window.addEventListener("touchend", () => { if (activeCarromDrag) activeCarromDrag.end(); });
 
-  function drawCarromBoard(ctx, coins, striker, dragPt) {
+  function drawCarromBoard(ctx, coins, striker, dragPt, pocketRings = []) {
     const S = 480;
-    // Outer Warm Wood Frame
     ctx.fillStyle = "#B38063"; ctx.fillRect(0, 0, S, S);
     ctx.strokeStyle = "#7D523C"; ctx.lineWidth = 5; ctx.strokeRect(2.5, 2.5, S - 5, S - 5);
-    // Cream Wood Play Surface
     ctx.fillStyle = "#F7E7D5"; ctx.fillRect(24, 24, S - 48, S - 48);
     ctx.strokeStyle = "#8C5E46"; ctx.lineWidth = 2.5; ctx.strokeRect(24, 24, S - 48, S - 48);
 
-    // Subtle Wood Grain Lines
     ctx.strokeStyle = "rgba(179, 128, 99, 0.14)"; ctx.lineWidth = 2;
     for (let y = 44; y < S - 36; y += 26) {
       ctx.beginPath(); ctx.moveTo(26, y); ctx.bezierCurveTo(150, y + 6, 330, y - 6, S - 26, y); ctx.stroke();
     }
 
-    // 4 Netted Corner Pockets
     const pockets = [[42,42],[S-42,42],[42,S-42],[S-42,S-42]];
     pockets.forEach(([px, py]) => {
       ctx.fillStyle = "#4A3631"; ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.fill();
@@ -1550,57 +2029,49 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.strokeStyle = "#7D523C"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.stroke();
     });
 
-    // Diagonal Corner Arrows
     ctx.strokeStyle = "#A3725B"; ctx.lineWidth = 1.6;
     [[64,64,148,148],[S-64,64,S-148,148],[64,S-64,148,S-148],[S-64,S-64,S-148,S-148]].forEach(([x1,y1,x2,y2]) => {
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     });
 
-    // Center Rose Mandala Flower
     ctx.strokeStyle = "#D6829F"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(S/2, S/2, 58, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = "#FBE2EA"; ctx.beginPath(); ctx.arc(S/2, S/2, 46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
       ctx.fillStyle = i % 2 === 0 ? "#F497B8" : "#FDECF2";
-      ctx.beginPath();
-      ctx.ellipse(S/2 + Math.cos(a) * 26, S/2 + Math.sin(a) * 26, 14, 7, a, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(S/2 + Math.cos(a) * 26, S/2 + Math.sin(a) * 26, 14, 7, a, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(S/2, S/2, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
-    // Baselines + Pink Circles
     ctx.strokeStyle = "#B37D63"; ctx.lineWidth = 1.8;
-    ctx.strokeRect(94, 76, S - 188, 22);
-    ctx.strokeRect(94, S - 98, S - 188, 22);
-    ctx.strokeRect(76, 94, 22, S - 188);
-    ctx.strokeRect(S - 98, 94, 22, S - 188);
+    ctx.strokeRect(94, 76, S - 188, 22); ctx.strokeRect(94, S - 98, S - 188, 22);
+    ctx.strokeRect(76, 94, 22, S - 188); ctx.strokeRect(S - 98, 94, 22, S - 188);
     [[94,87],[S-94,87],[94,S-87],[S-94,S-87]].forEach(([x,y]) => {
       ctx.fillStyle = "#F5A3BF"; ctx.strokeStyle = "#8C5E46"; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     });
 
-    // Aim Dashed Line
+    // Aim Power Ring + Dashed Guide
     if (dragPt && striker) {
       const dx = striker.x - dragPt.x, dy = striker.y - dragPt.y;
-      ctx.strokeStyle = "rgba(140, 82, 98, 0.85)"; ctx.lineWidth = 2.6; ctx.setLineDash([6, 6]);
+      const dist = Math.min(110, Math.hypot(dx, dy));
+      ctx.strokeStyle = "rgba(240, 124, 165, 0.35)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(striker.x, striker.y, 18 + dist * 0.45, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(140, 82, 98, 0.88)"; ctx.lineWidth = 2.6; ctx.setLineDash([6, 6]);
       ctx.beginPath(); ctx.moveTo(striker.x, striker.y); ctx.lineTo(striker.x + dx * 1.65, striker.y + dy * 1.65); ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Coins (Cream, Cocoa, Pink Queen)
     coins.forEach((c) => {
       if (c.pocketed) return;
       ctx.fillStyle = c.t === "q" ? "#F07CA5" : (c.t === "w" ? "#FFFDF7" : "#6E4C3E");
-      ctx.strokeStyle = c.t === "w" ? "#B89A89" : "#463138";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.t === "w" ? "#B89A89" : "#463138"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.strokeStyle = c.t === "w" ? "rgba(184,154,137,0.5)" : "rgba(255,255,255,0.28)";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = c.t === "w" ? "rgba(184,154,137,0.5)" : "rgba(255,255,255,0.28)"; ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r - 4, 0, Math.PI * 2); ctx.stroke();
     });
 
-    // Ornate Pink Striker
     if (striker) {
       ctx.fillStyle = "#F8A5C2"; ctx.strokeStyle = "#7D4758"; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.arc(striker.x, striker.y, striker.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1608,16 +2079,26 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.beginPath(); ctx.arc(striker.x, striker.y, striker.r - 5, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(striker.x, striker.y, 4, 0, Math.PI * 2); ctx.fill();
     }
+
+    // Pocket Sparkle Rings
+    pocketRings.forEach((pr) => {
+      ctx.strokeStyle = pr.c; ctx.lineWidth = 3 * pr.life; ctx.globalAlpha = pr.life;
+      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
   }
 
   function runCarromPhysics(cv, startCoins, strikerObj, onSettled) {
     cancelAnimationFrame(carromAnim);
+    isAnimating = true;
     const ctx = cv.getContext("2d"), S = 480, minB = 24, maxB = S - 24;
     const pockets = [[42,42],[S-42,42],[42,S-42],[S-42,S-42]];
     const bodies = startCoins.map((c) => ({ ...c, vx: 0, vy: 0 }));
     const st = { ...strikerObj, isStriker: true, pocketed: false };
     const all = [...bodies, st];
     const newlyPocketed = [];
+    const pocketRings = [];
+    SFX.carromHit(Math.hypot(st.vx, st.vy) * 0.8);
 
     function step() {
       let moving = false;
@@ -1625,15 +2106,19 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         if (b.pocketed) continue;
         b.x += b.vx; b.y += b.vy;
         b.vx *= 0.978; b.vy *= 0.978;
-        if (Math.hypot(b.vx, b.vy) < 0.09) { b.vx = 0; b.vy = 0; } else moving = true;
-        if (b.x - b.r < minB) { b.x = minB + b.r; b.vx = -b.vx * 0.85; }
-        if (b.x + b.r > maxB) { b.x = maxB - b.r; b.vx = -b.vx * 0.85; }
-        if (b.y - b.r < minB) { b.y = minB + b.r; b.vy = -b.vy * 0.85; }
-        if (b.y + b.r > maxB) { b.y = maxB - b.r; b.vy = -b.vy * 0.85; }
+        const spd = Math.hypot(b.vx, b.vy);
+        if (spd < 0.09) { b.vx = 0; b.vy = 0; } else moving = true;
+        if (b.x - b.r < minB) { b.x = minB + b.r; b.vx = -b.vx * 0.85; SFX.carromHit(spd); }
+        if (b.x + b.r > maxB) { b.x = maxB - b.r; b.vx = -b.vx * 0.85; SFX.carromHit(spd); }
+        if (b.y - b.r < minB) { b.y = minB + b.r; b.vy = -b.vy * 0.85; SFX.carromHit(spd); }
+        if (b.y + b.r > maxB) { b.y = maxB - b.r; b.vy = -b.vy * 0.85; SFX.carromHit(spd); }
         for (const [px, py] of pockets) {
           if (Math.hypot(b.x - px, b.y - py) < 20) {
             b.pocketed = true; b.vx = 0; b.vy = 0;
-            newlyPocketed.push(b.isStriker ? "striker" : b.t);
+            const kind = b.isStriker ? "striker" : b.t;
+            newlyPocketed.push(kind);
+            SFX.carromPocket(kind === "q");
+            pocketRings.push({ x: px, y: py, r: 16, life: 1, c: kind === "q" ? "#F07CA5" : "#FFE07D" });
           }
         }
       }
@@ -1646,13 +2131,25 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
             const nx = dx / dist, ny = dy / dist, ov = (minD - dist) / 2;
             a.x -= nx * ov; a.y -= ny * ov; b.x += nx * ov; b.y += ny * ov;
             const dot = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
-            if (dot > 0) { const imp = dot * 0.92; a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny; }
+            if (dot > 0) {
+              SFX.carromHit(dot);
+              const imp = dot * 0.92;
+              a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny;
+            }
           }
         }
       }
-      drawCarromBoard(ctx, bodies, st.pocketed ? null : st, null);
-      if (moving) carromAnim = requestAnimationFrame(step);
-      else onSettled(bodies.map(({vx, vy, ...rest}) => rest), newlyPocketed);
+      for (let i = pocketRings.length - 1; i >= 0; i--) {
+        pocketRings[i].r += 1.5; pocketRings[i].life -= 0.045;
+        if (pocketRings[i].life <= 0) pocketRings.splice(i, 1);
+      }
+
+      drawCarromBoard(ctx, bodies, st.pocketed ? null : st, null, pocketRings);
+      if (moving || pocketRings.length > 0) carromAnim = requestAnimationFrame(step);
+      else {
+        isAnimating = false;
+        onSettled(bodies.map(({vx, vy, ...rest}) => rest), newlyPocketed);
+      }
     }
     step();
   }
@@ -1717,9 +2214,10 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       });
     }
     function onStart(e) {
-      if (!myTurn) return;
+      if (!myTurn || isAnimating) return;
       const p = ptFromEv(e);
       if (Math.hypot(p.x - strikerObj.x, p.y - strikerObj.y) < 36) {
+        SFX.click();
         dragging = true; dragPt = p;
         activeCarromDrag = { move: onMove, end: onEnd };
       }
@@ -1748,15 +2246,20 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     else if (GAME_TYPE === "carrom") renderCarrom(st);
   }
 
-  document.getElementById("resetBtn").addEventListener("click", () => { chessSel = null; sendGameAction("reset"); });
+  document.getElementById("resetBtn").addEventListener("click", () => {
+    SFX.click(); chessSel = null; isAnimating = false; pendingRenderState = null;
+    sendGameAction("reset");
+  });
+
   chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const txt = chatInput.value.trim(); if (!txt) return;
-    chatInput.value = "";
+    chatInput.value = ""; SFX.click();
     sendGameAction("chat", { text: txt });
   });
 
   joinBtn.addEventListener("click", async () => {
+    SFX.unlock(); SFX.place();
     myName = (nameInput.value.trim() || "Bestie").slice(0, 18);
     localStorage.setItem("zubi_name", myName);
     joined = true;
