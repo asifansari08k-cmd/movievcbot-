@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://brussels-grain-coordinator-diabetes.trycloudflare.com/$1"
+      "destination": "https://princess-possibilities-defines-stereo.trycloudflare.com/$1"
     }
   ]
 }
