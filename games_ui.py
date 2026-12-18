@@ -1,4 +1,4 @@
-# Zubi Multiplayer Games Lobby & Playable Sync Rooms
+# Zubi — Cozy Game Night Lobby & All 6 Illustrated Multiplayer Games
 # Games: Ludo, Chess, Carrom, Saanp Seedhi, Connect 4, Tic-Tac-Toe
 
 GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
@@ -6,70 +6,157 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>Zubi • Cozy Games Arcade</title>
+<title>Zubi • Cozy Game Night</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@600;700&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #FFF9F5; --surface: #FFFFFF; --blush: #FFF0F5; --blush-2: #FFE4EE;
-    --border: #F5D5E0; --border-strong: #EDB8CA; --accent: #F07CA5; --accent-hover: #E56493;
-    --text: #463138; --text-2: #7D626B; --text-3: #A68D96; --ok: #3EB489; --danger: #E05D72;
-    --shadow: 0 10px 28px rgba(215, 130, 158, 0.15);
+    --bg: #FFF9F5;
+    --surface: #FFFFFF;
+    --blush: #FFF0F5;
+    --blush-2: #FFE4EE;
+    --cream-art: #FDF6EE;
+    --border: #F5D5E0;
+    --border-strong: #EDB8CA;
+    --accent: #F07CA5;
+    --accent-hover: #E56493;
+    --text: #463138;
+    --text-2: #7D626B;
+    --text-3: #A68D96;
+    --ok: #3EB489;
+    --danger: #E05D72;
+    --shadow: 0 10px 28px rgba(215, 130, 158, 0.14);
   }
   body.dim-mode {
-    --bg: #241B1E; --surface: #302428; --blush: #3A2B30; --blush-2: #46343A;
-    --border: #4D3A40; --border-strong: #6A4E57; --accent: #F28BB0; --accent-hover: #F79DBE;
-    --text: #FDF2F5; --text-2: #D4B9C1; --text-3: #9D8089;
-    --shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+    --bg: #241B1E;
+    --surface: #302428;
+    --blush: #3A2B30;
+    --blush-2: #46343A;
+    --cream-art: #3F3136;
+    --border: #4D3A40;
+    --border-strong: #6A4E57;
+    --accent: #F28BB0;
+    --accent-hover: #F79DBE;
+    --text: #FDF2F5;
+    --text-2: #D4B9C1;
+    --text-3: #9D8089;
+    --shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  body { background: var(--bg); color: var(--text); font-family: "Nunito", sans-serif; min-height: 100dvh; padding-bottom: 50px; transition: .28s; }
-  header {
-    position: sticky; top: 0; z-index: 25;
-    background: color-mix(in srgb, var(--bg) 90%, transparent);
-    backdrop-filter: blur(14px); border-bottom: 1px solid var(--border);
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "Nunito", system-ui, -apple-system, sans-serif;
+    min-height: 100dvh; padding-bottom: 56px;
+    transition: background .28s ease, color .28s ease;
   }
-  .nav-inner { max-width: 1040px; margin: 0 auto; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text); font-family: "Quicksand", sans-serif; font-size: 21px; font-weight: 700; }
-  .nav-links { display: flex; gap: 6px; }
-  .nav-link { text-decoration: none; color: var(--text-2); font-size: 14px; font-weight: 700; padding: 7px 14px; border-radius: 999px; }
+
+  /* Header */
+  header {
+    position: sticky; top: 0; z-index: 30;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-inner {
+    max-width: 1080px; margin: 0 auto; padding: 12px 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text);
+    font-family: "Quicksand", sans-serif; font-size: 21px; font-weight: 700; letter-spacing: -0.02em;
+  }
+  .nav-links { display: flex; align-items: center; gap: 6px; }
+  .nav-link {
+    text-decoration: none; color: var(--text-2); font-size: 14px; font-weight: 700;
+    padding: 7px 14px; border-radius: 999px; position: relative; transition: .18s;
+  }
   .nav-link:hover, .nav-link.active { background: var(--blush-2); color: var(--text); }
+  .nav-link.active::after {
+    content: "🎀"; position: absolute; bottom: -11px; left: 50%; transform: translateX(-50%); font-size: 11px;
+  }
+  .nav-right { display: flex; align-items: center; gap: 8px; }
+
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 700;
     font-family: inherit; cursor: pointer; text-decoration: none;
-    background: var(--surface); color: var(--text); border: 1.5px solid var(--border-strong); transition: .15s;
+    background: var(--surface); color: var(--text); border: 1.5px solid var(--border-strong);
+    transition: transform .1s, background .16s;
+    white-space: nowrap;
   }
   .btn:hover { background: var(--blush); }
-  .btn-pink { background: var(--accent); color: #FFF; border-color: var(--accent); box-shadow: 0 6px 16px rgba(240,124,165,0.3); }
-  .btn-pink:hover { background: var(--accent-hover); }
-  .btn-sm { padding: 6px 12px; font-size: 12px; }
-  .btn-danger:hover { border-color: var(--danger); color: var(--danger); }
-
-  .wrap { max-width: 1040px; margin: 22px auto 0; padding: 0 18px; display: flex; flex-direction: column; gap: 26px; }
-  .banner {
-    background: linear-gradient(135deg, var(--blush) 0%, var(--blush-2) 100%);
-    border: 1.5px solid var(--border); border-radius: 26px; padding: 24px 26px;
-    box-shadow: var(--shadow); display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  .btn:active { transform: scale(0.96); }
+  .btn-pink {
+    background: var(--accent); color: #FFF; border-color: var(--accent);
+    box-shadow: 0 6px 16px rgba(240, 124, 165, 0.32);
   }
-  .banner h1 { font-family: "Quicksand", sans-serif; font-size: clamp(24px, 3.5vw, 32px); margin-bottom: 6px; }
-  .banner p { font-size: 14px; color: var(--text-2); font-weight: 600; max-width: 520px; }
+  .btn-pink:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-sm { padding: 6px 13px; font-size: 12.5px; }
+  .btn-danger:hover { border-color: var(--danger); color: var(--danger); }
+  .btn:disabled { opacity: 0.5; pointer-events: none; }
 
-  .sec-title { font-family: "Quicksand", sans-serif; font-size: 19px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; }
-  .catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+  .wrap { max-width: 1080px; margin: 22px auto 0; padding: 0 18px; display: flex; flex-direction: column; gap: 26px; }
+
+  /* Hero Banner with Bunny/Cat Dice + Join with Room Code */
+  .hero {
+    background: linear-gradient(135deg, var(--blush) 0%, var(--blush-2) 100%);
+    border: 1.5px solid var(--border); border-radius: 26px; padding: 22px 26px;
+    box-shadow: var(--shadow);
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 22px;
+  }
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; text-align: center; justify-items: center; padding: 20px 18px; }
+  }
+  .hero-copy h1 { font-family: "Quicksand", sans-serif; font-size: clamp(24px, 3.2vw, 31px); font-weight: 700; margin-bottom: 6px; }
+  .hero-copy p { font-size: 14px; color: var(--text-2); font-weight: 600; line-height: 1.5; max-width: 400px; }
+
+  .join-box {
+    background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: 20px; padding: 14px 16px; min-width: 280px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .join-box label { font-size: 12.5px; font-weight: 800; color: var(--text); text-align: left; }
+  .join-row { display: flex; gap: 7px; }
+  .code-input {
+    flex: 1; min-width: 130px; height: 38px; padding: 0 13px; border-radius: 12px;
+    background: var(--bg); border: 1.5px solid var(--border-strong);
+    color: var(--text); font-family: inherit; font-size: 13px; font-weight: 700; outline: none;
+  }
+  .code-input:focus { border-color: var(--accent); }
+  .code-input::placeholder { color: var(--text-3); font-weight: 600; }
+
+  /* 3x2 Illustrated Game Cards Grid */
+  .catalog { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 900px) { .catalog { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 580px) { .catalog { grid-template-columns: 1fr; } }
+
   .g-card {
-    background: var(--surface); border: 1.5px solid var(--border); border-radius: 22px;
-    padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px;
-    transition: transform .15s, border-color .15s;
+    background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: 24px; padding: 14px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 12px;
+    transition: transform .16s ease, border-color .16s ease;
   }
   .g-card:hover { transform: translateY(-3px); border-color: var(--accent); }
-  .g-top { display: flex; align-items: center; gap: 12px; }
-  .g-ico { width: 52px; height: 52px; border-radius: 16px; background: var(--blush-2); border: 1.5px solid var(--border); display: grid; place-items: center; font-size: 26px; flex-shrink: 0; }
-  .g-name { font-family: "Quicksand", sans-serif; font-size: 16.5px; font-weight: 700; }
-  .g-cap { font-size: 12px; color: var(--accent); font-weight: 800; }
-  .g-desc { font-size: 12.5px; color: var(--text-2); font-weight: 600; line-height: 1.45; flex: 1; }
+  .g-art {
+    height: 144px; border-radius: 16px; background: var(--cream-art);
+    border: 1.5px solid var(--border); display: grid; place-items: center; overflow: hidden;
+  }
+  .g-art svg { width: 100%; height: 100%; max-width: 220px; max-height: 132px; }
+  .g-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .g-name { font-family: "Quicksand", sans-serif; font-size: 17px; font-weight: 700; }
+  .g-cap {
+    font-size: 11px; font-weight: 800; color: var(--text-2);
+    background: var(--blush); border: 1px solid var(--border);
+    padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  }
+  .g-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: auto; }
+  .g-desc { font-size: 12.5px; color: var(--text-2); font-weight: 600; line-height: 1.4; }
 
+  /* Active Tables */
+  .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .sec-title { font-family: "Quicksand", sans-serif; font-size: 18px; font-weight: 700; }
   .active-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
   .active-card {
     background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px;
@@ -81,78 +168,251 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   .ac-sub { font-size: 12px; color: var(--text-2); font-weight: 600; }
   .ac-btns { display: flex; gap: 6px; }
   .ac-btns .btn-pink { flex: 1; }
-  .empty { grid-column: 1 / -1; text-align: center; padding: 30px; background: var(--surface); border: 1.5px dashed var(--border-strong); border-radius: 20px; color: var(--text-2); font-size: 13.5px; font-weight: 600; }
+  .empty {
+    grid-column: 1 / -1; text-align: center; padding: 26px;
+    background: var(--surface); border: 1.5px dashed var(--border-strong);
+    border-radius: 20px; color: var(--text-2); font-size: 13px; font-weight: 600;
+  }
+  footer.arcade-foot {
+    text-align: center; font-size: 12.5px; color: var(--text-3); font-weight: 700; padding-top: 8px;
+  }
 </style>
 </head>
 <body>
   <header>
     <div class="nav-inner">
-      <a href="/" class="brand">🎀 Zubi</a>
+      <a href="/" class="brand">
+        <svg width="26" height="22" viewBox="0 0 36 28" fill="none">
+          <path d="M18 14C14 8 6 4 4 10C2 15 9 19 15 16L18 14Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M18 14C22 8 30 4 32 10C34 15 27 19 21 16L18 14Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M15 16L11 25L16 22L18 16" fill="#F07CA5" stroke="#463138" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M21 16L25 25L20 22L18 16" fill="#F07CA5" stroke="#463138" stroke-width="1.6" stroke-linejoin="round"/>
+          <circle cx="18" cy="14" r="3.6" fill="#F07CA5" stroke="#463138" stroke-width="1.8"/>
+        </svg>
+        <span>Zubi</span>
+      </a>
       <nav class="nav-links">
         <a href="/" class="nav-link">Home</a>
+        <a href="/#roomsSection" class="nav-link">Rooms</a>
         <a href="/games" class="nav-link active">Games</a>
       </nav>
-      <div style="display:flex;gap:8px;">
+      <div class="nav-right">
         <button id="dimBtn" class="btn btn-sm" type="button">🌙 Dim</button>
-        <a href="/" class="btn btn-sm">← Movies</a>
+        <a href="/" class="btn btn-pink btn-sm">🎬 Movies</a>
       </div>
     </div>
   </header>
 
   <main class="wrap">
-    <section class="banner">
-      <div>
-        <h1>🎮 Zubi Cozy Game Arcade</h1>
-        <p>Movie break? Kisi bhi game par tap karke room banao, link dost ko bhejo aur real-time multiplayer khelo!</p>
+    <!-- Cozy Game Night Hero -->
+    <section class="hero">
+      <svg width="150" height="114" viewBox="0 0 160 120" fill="none" aria-hidden="true">
+        <!-- Sparkles -->
+        <path d="M18 48L20 53L25 55L20 57L18 62L16 57L11 55L16 53Z" fill="#FFD166"/>
+        <path d="M142 36L144 40L148 42L144 44L142 48L140 44L136 42L140 40Z" fill="#FFD166"/>
+        <!-- Bow Floating Above -->
+        <path d="M80 20C74 12 63 10 62 18C61 24 70 27 77 23Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/>
+        <path d="M80 20C86 12 97 10 98 18C99 24 90 27 83 23Z" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/>
+        <circle cx="80" cy="20" r="3.5" fill="#F07CA5" stroke="#463138" stroke-width="1.6"/>
+        <!-- Bunny -->
+        <ellipse cx="42" cy="26" rx="7" ry="18" transform="rotate(-12 42 26)" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
+        <ellipse cx="42" cy="27" rx="3.4" ry="11" transform="rotate(-12 42 27)" fill="#FBCFE0"/>
+        <ellipse cx="59" cy="24" rx="7" ry="18" transform="rotate(8 59 24)" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
+        <ellipse cx="59" cy="25" rx="3.4" ry="11" transform="rotate(8 59 25)" fill="#FBCFE0"/>
+        <circle cx="51" cy="56" r="22" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
+        <circle cx="43" cy="54" r="2.2" fill="#463138"/>
+        <circle cx="59" cy="54" r="2.2" fill="#463138"/>
+        <ellipse cx="38" cy="59" rx="4" ry="2.2" fill="#F8A5C2"/>
+        <ellipse cx="64" cy="59" rx="4" ry="2.2" fill="#F8A5C2"/>
+        <path d="M48 59Q51 62 54 59" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/>
+        <ellipse cx="51" cy="88" rx="20" ry="18" fill="#FFFDF9" stroke="#463138" stroke-width="2"/>
+        <!-- Kitty -->
+        <polygon points="94,46 99,28 111,40" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/>
+        <polygon points="132,46 127,28 115,40" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="113" cy="58" r="21" fill="#F6EDE4" stroke="#463138" stroke-width="2"/>
+        <path d="M104 56Q107 52 110 56" stroke="#463138" stroke-width="2" stroke-linecap="round"/>
+        <path d="M116 56Q119 52 122 56" stroke="#463138" stroke-width="2" stroke-linecap="round"/>
+        <ellipse cx="100" cy="61" rx="3.8" ry="2.1" fill="#F8A5C2"/>
+        <ellipse cx="126" cy="61" rx="3.8" ry="2.1" fill="#F8A5C2"/>
+        <path d="M110 61Q113 64 116 61" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/>
+        <ellipse cx="113" cy="88" rx="19" ry="17" fill="#F6EDE4" stroke="#463138" stroke-width="2"/>
+        <!-- Pastel Blue & Pink Dice -->
+        <rect x="52" y="76" width="26" height="26" rx="6" transform="rotate(-10 52 76)" fill="#CBE7FF" stroke="#463138" stroke-width="2"/>
+        <circle cx="62" cy="84" r="2" fill="#463138"/><circle cx="71" cy="91" r="2" fill="#463138"/><circle cx="65" cy="94" r="2" fill="#463138"/>
+        <rect x="82" y="80" width="26" height="26" rx="6" transform="rotate(8 82 80)" fill="#FFD6E5" stroke="#463138" stroke-width="2"/>
+        <circle cx="91" cy="89" r="2" fill="#463138"/><circle cx="99" cy="90" r="2" fill="#463138"/><circle cx="90" cy="98" r="2" fill="#463138"/><circle cx="98" cy="99" r="2" fill="#463138"/>
+      </svg>
+
+      <div class="hero-copy">
+        <h1>Cozy Game Night</h1>
+        <p>Play classic board games with your besties in real time! Roll dice, chat, and float cute stickers together.</p>
       </div>
-      <div style="font-size:44px;">🎲♟️🎯🐍</div>
+
+      <div class="join-box">
+        <label for="roomCodeInput">Join with Room Code</label>
+        <div class="join-row">
+          <input id="roomCodeInput" class="code-input" type="text" maxlength="12" placeholder="Enter code (e.g. a4f9c2)" />
+          <button id="joinCodeBtn" class="btn btn-pink btn-sm" type="button">Join Table</button>
+        </div>
+      </div>
     </section>
 
-    <section>
-      <div class="sec-title"><span>✨ Start a New Game Room</span></div>
-      <div class="catalog">
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">🎲</div><div><div class="g-name">Ludo</div><div class="g-cap">2–4 Players</div></div></div>
-          <div class="g-desc">Classic 4-goti board, roll 6 to open, safe stars aur opponent capture ke saath!</div>
-          <button class="btn btn-pink" data-create="ludo" type="button">Create Ludo Room</button>
+    <!-- 6 Illustrated Game Cards -->
+    <section class="catalog">
+      <!-- 1. Ludo -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="42" y="8" width="116" height="104" rx="14" fill="#FFFDF9" stroke="#7A5A63" stroke-width="2"/>
+            <rect x="48" y="14" width="38" height="36" rx="8" fill="#B5E3C7" stroke="#7A5A63" stroke-width="1.6"/>
+            <rect x="114" y="14" width="38" height="36" rx="8" fill="#F9B4CC" stroke="#7A5A63" stroke-width="1.6"/>
+            <rect x="48" y="70" width="38" height="36" rx="8" fill="#FFE699" stroke="#7A5A63" stroke-width="1.6"/>
+            <rect x="114" y="70" width="38" height="36" rx="8" fill="#B7DCFF" stroke="#7A5A63" stroke-width="1.6"/>
+            <rect x="88" y="50" width="24" height="20" rx="4" fill="#FFE4EE" stroke="#7A5A63" stroke-width="1.4"/>
+            <circle cx="60" cy="27" r="5" fill="#FFF" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="74" cy="38" r="5" fill="#FFF" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="126" cy="27" r="5" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="140" cy="38" r="5" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="60" cy="83" r="5" fill="#F4B942" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="140" cy="94" r="5" fill="#6CA6F8" stroke="#7A5A63" stroke-width="1.5"/>
+            <rect x="16" y="70" width="18" height="18" rx="4" transform="rotate(-12 16 70)" fill="#B5E3C7" stroke="#7A5A63" stroke-width="1.6"/>
+            <rect x="166" y="34" width="18" height="18" rx="4" transform="rotate(14 166 34)" fill="#F9B4CC" stroke="#7A5A63" stroke-width="1.6"/>
+          </svg>
         </div>
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">♟️</div><div><div class="g-name">Chess</div><div class="g-cap">2 Players</div></div></div>
-          <div class="g-desc">Pastel rose-cream board, legal move hints, check alert aur auto Queen promotion.</div>
-          <button class="btn btn-pink" data-create="chess" type="button">Create Chess Room</button>
+        <div class="g-head"><span class="g-name">Ludo</span><span class="g-cap">♡ 2–4P</span></div>
+        <div class="g-foot">
+          <div class="g-desc">Roll dice &amp; race to the home finish with your besties!</div>
+          <button class="btn btn-pink btn-sm" data-create="ludo" type="button">🎲 Play</button>
         </div>
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">🎯</div><div><div class="g-name">Carrom</div><div class="g-cap">2 Players • Physics</div></div></div>
-          <div class="g-desc">Real striker aim, slider placement, Pink Queen + coins &amp; smooth live synced shots!</div>
-          <button class="btn btn-pink" data-create="carrom" type="button">Create Carrom Room</button>
+      </div>
+
+      <!-- 2. Chess -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="34" y="20" width="132" height="86" rx="12" fill="#E8C2CF" stroke="#7A5A63" stroke-width="2"/>
+            <rect x="40" y="26" width="120" height="74" rx="7" fill="#FFF7F9" stroke="#7A5A63" stroke-width="1.4"/>
+            <rect x="40" y="26" width="30" height="24" fill="#F3CBD8"/><rect x="100" y="26" width="30" height="24" fill="#F3CBD8"/>
+            <rect x="70" y="50" width="30" height="24" fill="#F3CBD8"/><rect x="130" y="50" width="30" height="24" fill="#F3CBD8"/>
+            <rect x="40" y="74" width="30" height="26" fill="#F3CBD8"/><rect x="100" y="74" width="30" height="26" fill="#F3CBD8"/>
+            <text x="56" y="50" font-size="24" fill="#5A3E47">♜</text>
+            <text x="90" y="48" font-size="28" fill="#5A3E47">♛</text>
+            <text x="128" y="52" font-size="24" fill="#5A3E47">♞</text>
+            <text x="72" y="90" font-size="26" fill="#FFFFFF" stroke="#5A3E47" stroke-width="1">♔</text>
+            <text x="112" y="92" font-size="22" fill="#FFFFFF" stroke="#5A3E47" stroke-width="1">♙</text>
+          </svg>
         </div>
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">🐍</div><div><div class="g-name">Saanp Seedhi</div><div class="g-cap">2–4 Players</div></div></div>
-          <div class="g-desc">1 to 100 cute snakes &amp; ladders board — seedhi chadh kar 100 tak pehle pahuncho!</div>
-          <button class="btn btn-pink" data-create="snakes" type="button">Create Saanp Seedhi</button>
+        <div class="g-head"><span class="g-name">Chess</span><span class="g-cap">♡ 2P</span></div>
+        <div class="g-foot">
+          <div class="g-desc">A cute battle of strategy and clever thinking.</div>
+          <button class="btn btn-pink btn-sm" data-create="chess" type="button">♟️ Play</button>
         </div>
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">🔴</div><div><div class="g-name">Connect 4</div><div class="g-cap">2 Players</div></div></div>
-          <div class="g-desc">4 discs ek line me jodo (horizontal, vertical ya diagonal) aur jeeto.</div>
-          <button class="btn btn-pink" data-create="c4" type="button">Create Connect 4</button>
+      </div>
+
+      <!-- 3. Carrom -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="42" y="10" width="116" height="100" rx="14" fill="#C89B7B" stroke="#6E4E3D" stroke-width="2.2"/>
+            <rect x="52" y="19" width="96" height="82" rx="8" fill="#F8EBDC" stroke="#8C624A" stroke-width="1.6"/>
+            <circle cx="60" cy="27" r="6" fill="#5E4034"/><circle cx="140" cy="27" r="6" fill="#5E4034"/>
+            <circle cx="60" cy="93" r="6" fill="#5E4034"/><circle cx="140" cy="93" r="6" fill="#5E4034"/>
+            <circle cx="100" cy="60" r="21" fill="none" stroke="#E589A8" stroke-width="1.6"/>
+            <circle cx="100" cy="60" r="7" fill="#F07CA5" stroke="#5E4034" stroke-width="1.4"/>
+            <circle cx="87" cy="54" r="5" fill="#FFFDF9" stroke="#6E4E3D" stroke-width="1.4"/>
+            <circle cx="114" cy="65" r="5" fill="#6E4E3D" stroke="#FFF" stroke-width="1.2"/>
+            <circle cx="128" cy="79" r="8" fill="#F9B4CC" stroke="#5E4034" stroke-width="1.6"/>
+          </svg>
         </div>
-        <div class="g-card">
-          <div class="g-top"><div class="g-ico">⭕</div><div><div class="g-name">Tic-Tac-Toe</div><div class="g-cap">2 Players • Fast</div></div></div>
-          <div class="g-desc">Cute Bow (🎀) vs Star (⭐) rapid match with live score tracker.</div>
-          <button class="btn btn-pink" data-create="ttt" type="button">Create Tic-Tac-Toe</button>
+        <div class="g-head"><span class="g-name">Carrom</span><span class="g-cap">♡ 2P • Physics</span></div>
+        <div class="g-foot">
+          <div class="g-desc">Aim, flick, and pocket carrom coins together.</div>
+          <button class="btn btn-pink btn-sm" data-create="carrom" type="button">🎯 Play</button>
+        </div>
+      </div>
+
+      <!-- 4. Saanp Seedhi -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="42" y="10" width="116" height="100" rx="12" fill="#FFFDF9" stroke="#7A5A63" stroke-width="2"/>
+            <path d="M42 35H158M42 60H158M42 85H158M71 10V110M100 10V110M129 10V110" stroke="#F5D5E0" stroke-width="1.4"/>
+            <!-- Ladder -->
+            <path d="M62 96L82 30M72 96L92 30" stroke="#C88D6B" stroke-width="3" stroke-linecap="round"/>
+            <path d="M65 82H75M69 68H79M73 54H83M77 40H87" stroke="#C88D6B" stroke-width="2.4"/>
+            <!-- Cute Snake -->
+            <path d="M138 28C116 32 142 60 112 72C94 80 116 96 128 98" stroke="#68C39F" stroke-width="7" stroke-linecap="round" fill="none"/>
+            <circle cx="138" cy="28" r="6" fill="#68C39F" stroke="#463138" stroke-width="1.5"/>
+            <circle cx="136" cy="27" r="1.4" fill="#463138"/><circle cx="140" cy="27" r="1.4" fill="#463138"/>
+          </svg>
+        </div>
+        <div class="g-head"><span class="g-name">Saanp Seedhi</span><span class="g-cap">♡ 2–4P</span></div>
+        <div class="g-foot">
+          <div class="g-desc">Climb the ladders and watch out for the cozy snakes!</div>
+          <button class="btn btn-pink btn-sm" data-create="snakes" type="button">🐍 Play</button>
+        </div>
+      </div>
+
+      <!-- 5. Connect 4 -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="44" y="16" width="112" height="84" rx="12" fill="#F8C8D8" stroke="#7A5A63" stroke-width="2"/>
+            <rect x="38" y="96" width="124" height="10" rx="5" fill="#F4A7C1" stroke="#7A5A63" stroke-width="1.8"/>
+            <circle cx="64" cy="36" r="7" fill="#FFF9F5" stroke="#C98FA4" stroke-width="1.5"/>
+            <circle cx="88" cy="36" r="7" fill="#FFF9F5" stroke="#C98FA4" stroke-width="1.5"/>
+            <circle cx="112" cy="36" r="7" fill="#FFF9F5" stroke="#C98FA4" stroke-width="1.5"/>
+            <circle cx="136" cy="36" r="7" fill="#FFF9F5" stroke="#C98FA4" stroke-width="1.5"/>
+            <circle cx="64" cy="58" r="7" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="88" cy="58" r="7" fill="#FFE082" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="112" cy="58" r="7" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="136" cy="58" r="7" fill="#FFF9F5" stroke="#C98FA4" stroke-width="1.5"/>
+            <circle cx="64" cy="80" r="7" fill="#FFE082" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="88" cy="80" r="7" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="112" cy="80" r="7" fill="#FFE082" stroke="#7A5A63" stroke-width="1.5"/>
+            <circle cx="136" cy="80" r="7" fill="#F07CA5" stroke="#7A5A63" stroke-width="1.5"/>
+          </svg>
+        </div>
+        <div class="g-head"><span class="g-name">Connect 4</span><span class="g-cap">♡ 2P</span></div>
+        <div class="g-foot">
+          <div class="g-desc">Drop pastel chips and match 4 in a row to win!</div>
+          <button class="btn btn-pink btn-sm" data-create="c4" type="button">🔴 Play</button>
+        </div>
+      </div>
+
+      <!-- 6. Tic-Tac-Toe -->
+      <div class="g-card">
+        <div class="g-art">
+          <svg viewBox="0 0 200 120" fill="none">
+            <rect x="50" y="10" width="100" height="100" rx="14" fill="#FFFDF9" stroke="#7A5A63" stroke-width="2"/>
+            <path d="M83 18V102M117 18V102M58 43H142M58 77H142" stroke="#C59FA9" stroke-width="2.2" stroke-linecap="round"/>
+            <text x="58" y="37" font-size="18">🎀</text>
+            <text x="92" y="69" font-size="18">🎀</text>
+            <text x="125" y="99" font-size="18">🎀</text>
+            <text x="93" y="37" font-size="17">🤎</text>
+            <text x="60" y="99" font-size="17">🤎</text>
+          </svg>
+        </div>
+        <div class="g-head"><span class="g-name">Tic-Tac-Toe</span><span class="g-cap">♡ 2P</span></div>
+        <div class="g-foot">
+          <div class="g-desc">Pink Bows vs Cocoa Hearts rapid match with score!</div>
+          <button class="btn btn-pink btn-sm" data-create="ttt" type="button">🎀 Play</button>
         </div>
       </div>
     </section>
 
+    <!-- Live Active Tables -->
     <section>
-      <div class="sec-title">
-        <span>🎀 Active Game Rooms</span>
+      <div class="sec-head">
+        <h2 class="sec-title">🎀 Active Game Tables</h2>
         <button id="refreshBtn" class="btn btn-sm" type="button">↻ Refresh</button>
       </div>
       <div id="activeGames" class="active-list">
-        <div class="empty">Loading active game rooms...</div>
+        <div class="empty">Loading active game tables...</div>
       </div>
     </section>
+
+    <footer class="arcade-foot">🎲 Zubi Cozy Arcade • Play with live chat &amp; floating stickers!</footer>
   </main>
 
 <script>
@@ -166,11 +426,23 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   setDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => setDim(!document.body.classList.contains("dim-mode")));
 
+  // Join by Room Code
+  const codeInput = document.getElementById("roomCodeInput");
+  document.getElementById("joinCodeBtn").addEventListener("click", () => {
+    const code = codeInput.value.trim().replace(/^#/, "");
+    if (!code) return codeInput.focus();
+    location.href = `/game/${encodeURIComponent(code)}`;
+  });
+  codeInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("joinCodeBtn").click();
+  });
+
+  // Create Game Room
   document.querySelectorAll("[data-create]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const type = btn.dataset.create;
       const old = btn.textContent;
-      btn.disabled = true; btn.textContent = "Creating...";
+      btn.disabled = true; btn.textContent = "...";
       try {
         const res = await fetch("/api/games/create", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -178,7 +450,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         });
         const data = await res.json();
         if (data.game_id) location.href = `/game/${data.game_id}`;
-      } catch (_) { alert("Room create nahi hua!"); }
+      } catch (_) { alert("Room create nahi hua, dubara try karo!"); }
       finally { btn.disabled = false; btn.textContent = old; }
     });
   });
@@ -191,7 +463,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
       const data = await res.json();
       const list = data.games || [];
       if (!list.length) {
-        box.innerHTML = `<div class="empty">Abhi koi active game room nahi hai. Upar se koi bhi game start karo!</div>`;
+        box.innerHTML = `<div class="empty">Abhi koi active table nahi hai — upar se koi bhi game Play dabao!</div>`;
         return;
       }
       box.innerHTML = "";
@@ -204,9 +476,9 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
             <div class="ac-title">${g.emoji} ${g.title}</div>
             <span class="ac-pill">${g.players}/${g.max_players} Players</span>
           </div>
-          <div class="ac-sub">Room #${g.game_id} • ${g.player_names.length ? g.player_names.join(", ") : "Waiting for players"}</div>
+          <div class="ac-sub">Code: <b>${g.game_id}</b> • ${g.player_names.length ? g.player_names.join(", ") : "Waiting for besties"}</div>
           <div class="ac-btns">
-            <a class="btn btn-pink btn-sm" href="/game/${g.game_id}">Join Game</a>
+            <a class="btn btn-pink btn-sm" href="/game/${g.game_id}">Join Table</a>
             <button class="btn btn-sm copy-b" type="button">Copy</button>
             <button class="btn btn-sm btn-danger del-b" type="button">✕</button>
           </div>
@@ -239,42 +511,80 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>__GAME_TITLE__ • Zubi Games</title>
+<title>__GAME_TITLE__ • Zubi</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@600;700&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #FFF9F5; --surface: #FFFFFF; --blush: #FFF0F5; --blush-2: #FFE4EE;
-    --border: #F5D5E0; --border-strong: #EDB8CA; --accent: #F07CA5; --accent-hover: #E56493;
-    --text: #463138; --text-2: #7D626B; --text-3: #A68D96; --ok: #3EB489;
+    --bg: #FFF9F5;
+    --surface: #FFFFFF;
+    --blush: #FFF0F5;
+    --blush-2: #FFE4EE;
+    --border: #F5D5E0;
+    --border-strong: #EDB8CA;
+    --accent: #F07CA5;
+    --accent-hover: #E56493;
+    --text: #463138;
+    --text-2: #7D626B;
+    --text-3: #A68D96;
+    --ok: #3EB489;
     --shadow: 0 10px 28px rgba(215, 130, 158, 0.16);
   }
   body.dim-mode {
-    --bg: #241B1E; --surface: #302428; --blush: #3A2B30; --blush-2: #46343A;
-    --border: #4D3A40; --border-strong: #6A4E57; --accent: #F28BB0; --accent-hover: #F79DBE;
-    --text: #FDF2F5; --text-2: #D4B9C1; --text-3: #9D8089;
-    --shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+    --bg: #241B1E;
+    --surface: #302428;
+    --blush: #3A2B30;
+    --blush-2: #46343A;
+    --border: #4D3A40;
+    --border-strong: #6A4E57;
+    --accent: #F28BB0;
+    --accent-hover: #F79DBE;
+    --text: #FDF2F5;
+    --text-2: #D4B9C1;
+    --text-3: #9D8089;
+    --shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
-  body { background: var(--bg); color: var(--text); font-family: "Nunito", sans-serif; min-height: 100dvh; display: flex; flex-direction: column; transition: .28s; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "Nunito", system-ui, -apple-system, sans-serif;
+    min-height: 100dvh; display: flex; flex-direction: column;
+    transition: background .28s ease, color .28s ease;
+  }
 
+  /* Cozy Top Header (Matches Zubi Table Mockup) */
   header {
     position: sticky; top: 0; z-index: 25; padding: 10px 16px;
-    background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(14px); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   }
-  .h-left { display: flex; align-items: center; gap: 10px; }
-  .back-btn { width: 34px; height: 34px; border-radius: 50%; background: var(--surface); border: 1.5px solid var(--border); color: var(--text); display: grid; place-items: center; text-decoration: none; font-weight: 800; }
+  .h-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .back-btn {
+    width: 34px; height: 34px; border-radius: 50%; background: var(--surface);
+    border: 1.5px solid var(--border); color: var(--text);
+    display: grid; place-items: center; text-decoration: none; font-weight: 800;
+  }
   .g-title { font-family: "Quicksand", sans-serif; font-size: 16.5px; font-weight: 700; }
-  .g-sub { font-size: 11.5px; color: var(--text-2); font-weight: 700; }
-  .h-right { display: flex; gap: 6px; flex-wrap: wrap; }
+  .room-pill {
+    font-size: 12px; font-weight: 800; color: var(--text-2);
+    background: var(--blush); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 999px;
+  }
+  .turn-pill {
+    font-size: 12px; font-weight: 800; color: #1E7E5C;
+    background: #E2F8EE; border: 1px solid #AEEBD1;
+    padding: 4px 11px; border-radius: 999px;
+  }
+  body.dim-mode .turn-pill { background: #223B32; color: #8CE8C3; border-color: #356352; }
 
+  .h-right { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   button {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
     padding: 7px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 700; font-family: inherit;
-    cursor: pointer; background: var(--surface); color: var(--text); border: 1.5px solid var(--border-strong); transition: .12s;
+    cursor: pointer; background: var(--surface); color: var(--text); border: 1.5px solid var(--border-strong);
+    transition: transform .1s, background .15s;
   }
   button:hover { background: var(--blush); }
   button:active { transform: scale(0.95); }
@@ -283,167 +593,235 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   button:disabled { opacity: 0.45; pointer-events: none; }
 
   main {
-    flex: 1; display: grid; grid-template-columns: 1fr 320px; gap: 16px;
-    padding: 16px; max-width: 1320px; width: 100%; margin: 0 auto; align-items: start;
+    flex: 1; display: grid; grid-template-columns: 1fr 336px; gap: 16px;
+    padding: 16px; max-width: 1380px; width: 100%; margin: 0 auto; align-items: start;
   }
-  @media (max-width: 920px) { main { grid-template-columns: 1fr; padding: 10px 12px 28px; } }
+  @media (max-width: 940px) { main { grid-template-columns: 1fr; padding: 10px 12px 28px; gap: 14px; } }
 
+  /* Board Column */
+  .stage-col { display: flex; flex-direction: column; align-items: center; gap: 12px; }
   .board-card {
-    background: var(--surface); border: 1.5px solid var(--border); border-radius: 26px;
-    padding: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; align-items: center; gap: 12px;
+    width: 100%; background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: 26px; padding: 16px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    position: relative; overflow: hidden;
   }
-  .turn-bar {
-    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    background: var(--blush); border: 1.5px solid var(--border); border-radius: 16px; padding: 10px 14px;
-  }
-  .turn-text { font-family: "Quicksand", sans-serif; font-size: 15px; font-weight: 700; }
-  .status-badge { font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--accent); }
+  .board-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; position: relative; }
 
-  .board-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  /* Floating Sticker Layer Over Game Board */
+  .float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 12; }
+  .float-sticker {
+    position: absolute; bottom: 18px; right: 24px; width: 50px; height: 50px;
+    animation: floatUp 2.2s cubic-bezier(.22,.61,.36,1) forwards;
+    filter: drop-shadow(0 6px 12px rgba(70, 49, 56, 0.25));
+  }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translate(0, 12px) scale(0.6) rotate(-8deg); }
+    16% { opacity: 1; transform: translate(var(--dx1), -32px) scale(1.1) rotate(6deg); }
+    65% { opacity: 1; transform: translate(var(--dx2), -145px) scale(1) rotate(-5deg); }
+    100% { opacity: 0; transform: translate(var(--dx3), -240px) scale(0.85) rotate(8deg); }
+  }
+
   canvas.game-cv {
-    width: min(92vw, 490px); height: min(92vw, 490px);
-    border-radius: 18px; border: 2px solid var(--border-strong);
+    width: min(90vw, 490px); height: min(90vw, 490px);
+    border-radius: 20px; border: 2px solid var(--border-strong);
     touch-action: none; display: block; background: #FFFDF9;
+    box-shadow: 0 10px 26px rgba(140, 94, 70, 0.14);
   }
 
-  /* Tic-Tac-Toe Grid */
-  .ttt-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: min(86vw, 310px); }
+  /* Custom Sticker Dock Below Board */
+  .sticker-dock {
+    display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: center;
+    background: var(--surface); border: 1.5px solid var(--border);
+    padding: 7px 13px; border-radius: 999px; box-shadow: var(--shadow);
+  }
+  .stk-btn {
+    width: 42px; height: 42px; padding: 5px; border-radius: 50%;
+    border: 1.5px solid transparent; background: var(--blush);
+    display: grid; place-items: center; cursor: pointer; font-size: 20px;
+    transition: transform .15s, border-color .15s;
+  }
+  .stk-btn:hover { transform: translateY(-4px) scale(1.08); border-color: var(--accent); background: var(--blush-2); }
+  .stk-btn svg { width: 28px; height: 28px; }
+
+  /* Tic-Tac-Toe (Pink Bow vs Cocoa Heart) */
+  .ttt-wrap {
+    background: #FFF9F5; border: 2px solid var(--border-strong); border-radius: 24px;
+    padding: 16px; box-shadow: inset 0 0 0 3px var(--blush);
+  }
+  body.dim-mode .ttt-wrap { background: #3A2B30; }
+  .ttt-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: min(82vw, 300px); }
   .ttt-cell {
-    aspect-ratio: 1; border-radius: 20px; background: var(--blush); border: 2px solid var(--border-strong);
-    font-size: 42px; display: grid; place-items: center; cursor: pointer; transition: .15s;
+    aspect-ratio: 1; border-radius: 18px; background: var(--surface);
+    border: 2px solid var(--border-strong); display: grid; place-items: center;
+    cursor: pointer; transition: .15s; padding: 14px;
   }
-  .ttt-cell:hover { background: var(--blush-2); }
-  .ttt-cell.win { background: #FCE4EC; border-color: var(--accent); transform: scale(1.04); }
+  .ttt-cell:hover { background: var(--blush); }
+  .ttt-cell.win { background: var(--blush-2); border-color: var(--accent); transform: scale(1.04); }
+  .ttt-cell svg { width: 100%; height: 100%; }
 
-  /* Connect 4 Grid */
+  /* Connect 4 */
+  .c4-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(90vw, 420px); }
+  .c4-nums { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; width: 100%; padding: 0 12px; }
+  .c4-num {
+    text-align: center; font-size: 11.5px; font-weight: 800; color: var(--text-2);
+    background: var(--blush); border: 1px solid var(--border); border-radius: 999px; padding: 2px 0; cursor: pointer;
+  }
   .c4-board {
-    background: #F497B8; border: 3px solid #D96B93; border-radius: 20px; padding: 10px;
-    display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; width: min(92vw, 420px);
+    width: 100%; background: #F5A3BF; border: 3px solid #D97296; border-radius: 22px;
+    padding: 10px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 7px;
+    box-shadow: 0 8px 20px rgba(217, 114, 150, 0.28);
   }
   .c4-cell {
-    aspect-ratio: 1; border-radius: 50%; background: var(--surface);
-    border: 2px solid rgba(70,49,56,0.16); cursor: pointer; transition: transform .15s;
+    aspect-ratio: 1; border-radius: 50%; background: var(--bg);
+    border: 2px solid rgba(70, 49, 56, 0.14); cursor: pointer; transition: transform .14s;
   }
-  .c4-cell.p0 { background: #FF5C8A; border-color: #C92A5B; }
-  .c4-cell.p1 { background: #FFD166; border-color: #C9971A; }
+  .c4-cell.p0 { background: #F06292; border-color: #B83364; }
+  .c4-cell.p1 { background: #FFE07D; border-color: #C79B2A; }
   .c4-cell.win { box-shadow: 0 0 0 3px #FFF, 0 0 12px #FFF; }
 
-  /* Chess Grid */
+  /* Chess Board with Coordinates */
+  .chess-outer { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .chess-mid { display: flex; align-items: center; gap: 6px; }
+  .ch-ranks { display: grid; grid-template-rows: repeat(8, 1fr); height: min(86vw, 440px); font-size: 11px; font-weight: 800; color: var(--text-3); align-items: center; }
+  .ch-files { display: grid; grid-template-columns: repeat(8, 1fr); width: min(86vw, 440px); margin-left: 16px; text-align: center; font-size: 11px; font-weight: 800; color: var(--text-3); }
   .chess-grid {
     display: grid; grid-template-columns: repeat(8, 1fr);
-    width: min(92vw, 460px); aspect-ratio: 1;
-    border-radius: 16px; overflow: hidden; border: 2.5px solid var(--border-strong);
+    width: min(86vw, 440px); aspect-ratio: 1;
+    border-radius: 14px; overflow: hidden; border: 2.5px solid var(--border-strong);
   }
-  .ch-sq {
-    display: grid; place-items: center; font-size: clamp(22px, 6vw, 34px);
-    cursor: pointer; position: relative; line-height: 1;
-  }
-  .ch-sq.light { background: #FFF5F8; }
-  .ch-sq.dark { background: #E9B4C6; }
+  .ch-sq { display: grid; place-items: center; font-size: clamp(22px, 5.8vw, 34px); cursor: pointer; position: relative; line-height: 1; }
+  .ch-sq.light { background: #FFF7F9; }
+  .ch-sq.dark { background: #E9B9C9; }
   body.dim-mode .ch-sq.light { background: #F5E2E8; }
-  body.dim-mode .ch-sq.dark { background: #B07287; }
+  body.dim-mode .ch-sq.dark { background: #AE7185; }
   .ch-sq.sel { box-shadow: inset 0 0 0 3px #F07CA5; background: #FFD6E5 !important; }
-  .ch-sq.hint::after {
-    content: ""; width: 30%; height: 30%; border-radius: 50%;
-    background: rgba(240, 124, 165, 0.72); position: absolute;
-  }
+  .ch-sq.hint::after { content: ""; width: 28%; height: 28%; border-radius: 50%; background: rgba(240, 124, 165, 0.78); position: absolute; }
   .ch-sq.cap { box-shadow: inset 0 0 0 3px #E05D72; }
   .pc-w { color: #FFFFFF; text-shadow: 0 1px 3px #463138, 0 0 2px #463138; }
-  .pc-b { color: #362228; text-shadow: 0 1px 0 rgba(255,255,255,0.45); }
+  .pc-b { color: #4A3038; text-shadow: 0 1px 0 rgba(255,255,255,0.45); }
 
-  /* Dice & Carrom Controls */
+  /* Dice & Carrom Slider */
   .action-strip { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; width: 100%; }
   .dice-box {
-    width: 56px; height: 56px; border-radius: 16px; background: var(--blush);
-    border: 2px solid var(--accent); font-size: 28px; font-weight: 800;
-    display: grid; place-items: center; color: var(--text);
+    width: 52px; height: 52px; border-radius: 16px; background: var(--blush);
+    border: 2px solid var(--accent); font-size: 26px; display: grid; place-items: center;
   }
-  .slider-wrap { display: flex; align-items: center; gap: 10px; width: min(92vw, 460px); background: var(--blush); padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--border); }
+  .slider-wrap {
+    display: flex; align-items: center; gap: 10px; width: min(90vw, 470px);
+    background: var(--blush); padding: 9px 14px; border-radius: 999px; border: 1.5px solid var(--border);
+  }
   input[type="range"] { flex: 1; accent-color: var(--accent); }
 
-  /* Sidebar */
+  /* Right Sidebar (Buddy Cards + Scores + Chat) */
   .sidebar {
     background: var(--surface); border: 1.5px solid var(--border); border-radius: 24px;
-    box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: 80dvh; overflow: hidden;
+    box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: 82dvh; overflow: hidden;
   }
-  .side-head { padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--blush); font-family: "Quicksand", sans-serif; font-size: 14.5px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
-  .players-box { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
-  .pl-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 6px 10px; border-radius: 12px; background: var(--blush); border: 1.5px solid var(--border); font-size: 12.5px; font-weight: 700;
+  .buddies-row {
+    padding: 12px; border-bottom: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px;
+    background: var(--blush);
   }
-  .pl-row.turn { border-color: var(--accent); background: var(--blush-2); }
-  .pl-dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-  .chat-log { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; min-height: 170px; user-select: text; }
-  .c-msg { background: var(--blush); border: 1px solid var(--border); border-radius: 12px; padding: 6px 10px; font-size: 12.5px; word-break: break-word; }
-  .c-msg b { color: var(--accent); margin-right: 5px; }
+  .pl-card {
+    background: var(--surface); border: 2px solid var(--border);
+    border-radius: 18px; padding: 10px 6px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 4px; transition: .18s;
+  }
+  .pl-card.turn { border-color: var(--accent); box-shadow: 0 6px 16px rgba(240, 124, 165, 0.22); }
+  .pl-av {
+    width: 48px; height: 48px; border-radius: 50%; background: var(--blush);
+    border: 2px solid var(--border-strong); padding: 3px;
+  }
+  .pl-name { font-size: 12.5px; font-weight: 800; max-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pl-tag { font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #E2F8EE; color: #1E7E5C; }
+  body.dim-mode .pl-tag { background: #223B32; color: #8CE8C3; }
+  .pl-score { font-family: "Quicksand", sans-serif; font-size: 18px; font-weight: 700; color: var(--text); }
+
+  .chat-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; min-height: 190px; user-select: text; }
+  .chat-row { display: flex; align-items: flex-start; gap: 8px; }
+  .chat-av { width: 28px; height: 28px; border-radius: 50%; background: var(--blush); border: 1.5px solid var(--border); flex-shrink: 0; padding: 2px; }
+  .chat-bubble {
+    background: var(--blush); border: 1px solid var(--border);
+    padding: 7px 11px; border-radius: 4px 15px 15px 15px;
+    font-size: 12.5px; line-height: 1.4; word-break: break-word; max-width: 86%;
+  }
+  .chat-bubble b { display: block; font-size: 11px; color: var(--accent); }
   .c-sys { text-align: center; font-size: 11.5px; color: var(--text-3); font-weight: 700; }
-  .chat-form { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); background: var(--blush); }
+  .chat-form { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--blush); }
   input[type="text"] {
-    flex: 1; height: 36px; background: var(--surface); border: 1.5px solid var(--border-strong);
-    color: var(--text); padding: 0 13px; border-radius: 999px; font-size: 13px; font-family: inherit; font-weight: 600; outline: none; user-select: text;
+    flex: 1; height: 38px; background: var(--surface); border: 1.5px solid var(--border-strong);
+    color: var(--text); padding: 0 14px; border-radius: 999px; font-size: 13px; font-family: inherit; font-weight: 600; outline: none; user-select: text;
   }
 
+  /* Buddy Picker Join Overlay */
   .overlay {
     position: fixed; inset: 0; z-index: 60; padding: 16px;
     background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(18px);
     display: flex; align-items: center; justify-content: center;
   }
   .join-card {
-    width: 100%; max-width: 370px; background: var(--surface); border: 2px solid var(--border-strong);
-    border-radius: 26px; padding: 24px 20px; box-shadow: var(--shadow);
-    display: flex; flex-direction: column; gap: 13px; text-align: center;
+    width: 100%; max-width: 400px; background: var(--surface); border: 2px solid var(--border-strong);
+    border-radius: 28px; padding: 24px 20px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 14px; text-align: center;
   }
   .join-card h2 { font-family: "Quicksand", sans-serif; font-size: 20px; }
   .join-card p { font-size: 13px; color: var(--text-2); font-weight: 600; }
+  .pick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .pick-item {
+    background: var(--blush); border: 2px solid var(--border); border-radius: 16px;
+    padding: 9px 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; transition: .15s;
+  }
+  .pick-item.selected { border-color: var(--accent); background: var(--blush-2); transform: translateY(-2px); }
+  .pick-item svg { width: 44px; height: 44px; }
+  .pick-item span { font-size: 11.5px; font-weight: 700; color: var(--text); }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
   <div id="joinOverlay" class="overlay">
     <div class="join-card">
-      <div style="font-size:12px;font-weight:800;color:var(--accent);">🎮 ZUBI MULTIPLAYER</div>
+      <div style="font-size:12px;font-weight:800;color:var(--accent);letter-spacing:.05em;">🎀 ZUBI GAME TABLE</div>
       <h2>__GAME_TITLE__</h2>
-      <p>Apna naam daalo aur Join karo — dost ko Invite link bhej kar saath khelo!</p>
-      <input id="nameInput" type="text" maxlength="18" placeholder="Apna naam" style="height:42px;font-size:14px;" />
-      <button id="joinBtn" class="primary" style="height:42px;font-size:14px;">✦ Join Game</button>
+      <p>Pick your Watch Buddy &amp; join the table with your bestie!</p>
+      <div class="pick-grid" id="buddyPicker"></div>
+      <input id="nameInput" type="text" maxlength="18" placeholder="Apna naam (e.g. Zubi / Asif)" style="height:44px;font-size:14px;" />
+      <button id="joinBtn" class="primary" style="height:44px;font-size:14px;">✦ Join Table</button>
     </div>
   </div>
 
   <header>
     <div class="h-left">
       <a href="/games" class="back-btn" title="All Games">←</a>
-      <div>
-        <div class="g-title">__GAME_TITLE__</div>
-        <div class="g-sub">Room #__GAME_ID__ • Zubi Arcade</div>
-      </div>
+      <span class="g-title">__GAME_TITLE__ 🎀</span>
+      <span class="room-pill">Room: __GAME_ID__</span>
+      <span id="turnText" class="turn-pill">Waiting...</span>
     </div>
     <div class="h-right">
+      <span id="seatBadge" class="room-pill">Joining...</span>
       <button id="dimBtn" type="button">🌙 Dim</button>
-      <button id="copyBtn" type="button">🔗 Invite</button>
+      <button id="copyBtn" type="button">🔗 Copy Invite</button>
       <button id="resetBtn" class="primary" type="button">↻ Rematch</button>
     </div>
   </header>
 
   <main>
-    <section class="board-card">
-      <div class="turn-bar">
-        <span id="turnText" class="turn-text">Waiting for players...</span>
-        <span id="seatBadge" class="status-badge">Joining...</span>
+    <section class="stage-col">
+      <div class="board-card">
+        <div id="floatLayer" class="float-layer"></div>
+        <div id="boardStage" class="board-stage"></div>
       </div>
-      <div id="boardStage" class="board-stage"></div>
+
+      <!-- Floating Custom Sticker Reaction Dock -->
+      <div class="sticker-dock" id="stickerDock"></div>
     </section>
 
     <aside class="sidebar">
-      <div class="side-head">
-        <span>Players &amp; Chat</span>
-        <span id="plCount" style="font-size:11.5px;color:var(--accent);">0 online</span>
-      </div>
-      <div id="playersBox" class="players-box"></div>
+      <div id="playersBox" class="buddies-row"></div>
       <div id="chatLog" class="chat-log"></div>
       <form id="chatForm" class="chat-form">
-        <input id="chatInput" type="text" maxlength="200" placeholder="Say something cute..." autocomplete="off" />
-        <button type="submit" class="primary" style="height:36px;">Send</button>
+        <input id="chatInput" type="text" maxlength="200" placeholder="Type a message..." autocomplete="off" />
+        <button type="submit" class="primary" style="height:38px;padding:0 16px;">Send</button>
       </form>
     </aside>
   </main>
@@ -452,8 +830,30 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 (() => {
   const GAME_ID = "__GAME_ID__";
   const GAME_TYPE = "__GAME_TYPE__";
-  const PLAYER_COLORS = ["#F07CA5", "#5EC49E", "#6CA6F8", "#F4B942"];
+  const PLAYER_COLORS = ["#F07CA5", "#68C39F", "#72AEFA", "#F5BD4F"];
   const COLOR_NAMES = ["Pink", "Mint", "Sky", "Honey"];
+
+  const BUDDY_LIST = [
+    { id: "mimi", label: "Mimi", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><ellipse cx="23" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="23" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><ellipse cx="41" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="41" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><circle cx="32" cy="38" r="18" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="36.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="36.5" r="2.2" fill="#463138"/><ellipse cx="21" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><ellipse cx="43" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><path d="M29 41.5Q32 44.5 35 41.5" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>` },
+    { id: "yuki", label: "Yuki", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#A78BFA" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><polygon points="16,28 20,12 31,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><polygon points="48,28 44,12 33,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><circle cx="32" cy="38" r="18" fill="#F6EDE4" stroke="#463138" stroke-width="2.2"/><path d="M23.5 37Q26 34 28.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><path d="M35.5 37Q38 34 40.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><ellipse cx="21" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><ellipse cx="43" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><path d="M29 42Q32 45 35 42" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>` },
+    { id: "bunbun", label: "BunBun", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><circle cx="18" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="46" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="32" cy="38" r="18" fill="#D6A68A" stroke="#463138" stroke-width="2.2"/><ellipse cx="32" cy="43" rx="7.5" ry="5.5" fill="#F7E3D4"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="32" cy="41" r="2.1" fill="#463138"/></svg>` },
+    { id: "pippin", label: "Pippin", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#7CC6FE" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><circle cx="32" cy="38" r="18" fill="#FFE680" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><ellipse cx="32" cy="41.5" rx="5.5" ry="3.4" fill="#FF9F43" stroke="#463138" stroke-width="1.7"/><ellipse cx="20.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/><ellipse cx="43.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/></svg>` }
+  ];
+  const BUDDY_MAP = Object.fromEntries(BUDDY_LIST.map((b) => [b.id, b.svg]));
+
+  const STICKERS = {
+    bunny: `<svg viewBox="0 0 48 48"><ellipse cx="17" cy="13" rx="4.5" ry="10" fill="#FFFDF9" stroke="#463138" stroke-width="2"/><ellipse cx="31" cy="13" rx="4.5" ry="10" fill="#FFFDF9" stroke="#463138" stroke-width="2"/><ellipse cx="17" cy="14" rx="2" ry="6" fill="#FBCFE0"/><ellipse cx="31" cy="14" rx="2" ry="6" fill="#FBCFE0"/><circle cx="24" cy="29" r="14" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><circle cx="19" cy="28" r="1.9" fill="#463138"/><circle cx="29" cy="28" r="1.9" fill="#463138"/><ellipse cx="15" cy="32" rx="3.2" ry="1.8" fill="#F8A5C2"/><ellipse cx="33" cy="32" rx="3.2" ry="1.8" fill="#F8A5C2"/><path d="M21 32Q24 35 27 32" fill="none" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+    bow: `<svg viewBox="0 0 48 48"><path d="M24 23C18 13 6 10 5 20C4 28 14 31 21 26Z" fill="#F8A5C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><path d="M24 23C30 13 42 10 43 20C44 28 34 31 27 26Z" fill="#F8A5C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><path d="M21 26L14 40L21 36L24 26" fill="#F07CA5" stroke="#463138" stroke-width="1.9" stroke-linejoin="round"/><path d="M27 26L34 40L27 36L24 26" fill="#F07CA5" stroke="#463138" stroke-width="1.9" stroke-linejoin="round"/><circle cx="24" cy="23" r="4.8" fill="#F07CA5" stroke="#463138" stroke-width="2.1"/></svg>`,
+    popcorn: `<svg viewBox="0 0 48 48"><circle cx="16" cy="15" r="5" fill="#FFF3C4" stroke="#463138" stroke-width="1.8"/><circle cx="24" cy="12" r="5.5" fill="#FFF8DC" stroke="#463138" stroke-width="1.8"/><circle cx="32" cy="15" r="5" fill="#FFF3C4" stroke="#463138" stroke-width="1.8"/><polygon points="11,18 37,18 33,42 15,42" fill="#FFFFFF" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><line x1="19" y1="18" x2="20" y2="42" stroke="#F07CA5" stroke-width="4"/><line x1="29" y1="18" x2="28" y2="42" stroke="#F07CA5" stroke-width="4"/></svg>`,
+    cat: `<svg viewBox="0 0 48 48"><polygon points="10,20 14,7 22,15" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/><polygon points="38,20 34,7 26,15" fill="#E6D2C2" stroke="#463138" stroke-width="2" stroke-linejoin="round"/><circle cx="24" cy="28" r="14" fill="#F6EDE4" stroke="#463138" stroke-width="2.1"/><path d="M16 26Q19 22 22 26" fill="none" stroke="#463138" stroke-width="2" stroke-linecap="round"/><path d="M26 26Q29 22 32 26" fill="none" stroke="#463138" stroke-width="2" stroke-linecap="round"/><path d="M20 31Q24 36 28 31Z" fill="#F07CA5" stroke="#463138" stroke-width="1.6"/></svg>`,
+    heart: `<svg viewBox="0 0 48 48"><path d="M24 41C24 41 7 30 7 18.5C7 12.5 11.8 8 17.5 8C20.9 8 23.2 9.8 24 11.5C24.8 9.8 27.1 8 30.5 8C36.2 8 41 12.5 41 18.5C41 30 24 41 24 41Z" fill="#FF7597" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/></svg>`,
+    cry: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17" fill="#FFE680" stroke="#463138" stroke-width="2.2"/><rect x="14" y="23" width="4.5" height="14" rx="2" fill="#89CFF0"/><rect x="29.5" y="23" width="4.5" height="14" rx="2" fill="#89CFF0"/><circle cx="16.5" cy="21" r="2.2" fill="#463138"/><circle cx="31.5" cy="21" r="2.2" fill="#463138"/><path d="M19 31Q24 27 29 31" fill="none" stroke="#463138" stroke-width="2" stroke-linecap="round"/></svg>`,
+    gg: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17" fill="#FFE4EE" stroke="#463138" stroke-width="2.2"/><text x="24" y="31" text-anchor="middle" font-size="22">👍</text></svg>`,
+    target: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17" fill="#FFFDF9" stroke="#F07CA5" stroke-width="3"/><circle cx="24" cy="24" r="10" fill="#FFE4EE" stroke="#F07CA5" stroke-width="2.5"/><circle cx="24" cy="24" r="4.5" fill="#F07CA5"/></svg>`
+  };
+
+  const TTT_BOW = STICKERS.bow;
+  const TTT_HEART = `<svg viewBox="0 0 48 48"><path d="M24 40C24 40 8 29.5 8 18.5C8 12.8 12.5 8.5 17.8 8.5C21 8.5 23.2 10.2 24 12C24.8 10.2 27 8.5 30.2 8.5C35.5 8.5 40 12.8 40 18.5C40 29.5 24 40 24 40Z" fill="#9A7268" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
 
   const myCid = Math.random().toString(36).slice(2, 10);
   let myName = localStorage.getItem("zubi_name") || "";
@@ -462,6 +862,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   let mySeat = -1;
   let lastSeq = -1;
   let lastMsgId = 0;
+  let lastReactId = 0;
   let lastShotId = 0;
   let polling = false;
   let currentData = null;
@@ -472,8 +873,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   const turnText = document.getElementById("turnText");
   const seatBadge = document.getElementById("seatBadge");
   const boardStage = document.getElementById("boardStage");
+  const floatLayer = document.getElementById("floatLayer");
   const playersBox = document.getElementById("playersBox");
-  const plCount = document.getElementById("plCount");
   const chatLog = document.getElementById("chatLog");
   const chatForm = document.getElementById("chatForm");
   const chatInput = document.getElementById("chatInput");
@@ -489,21 +890,65 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   setDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => setDim(!document.body.classList.contains("dim-mode")));
 
+  // Build Buddy Picker
+  const buddyPicker = document.getElementById("buddyPicker");
+  BUDDY_LIST.forEach((b) => {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "pick-item" + (b.id === myAvatar ? " selected" : "");
+    el.innerHTML = `${b.svg}<span>${b.label}</span>`;
+    el.onclick = () => {
+      myAvatar = b.id; localStorage.setItem("zubi_avatar", myAvatar);
+      buddyPicker.querySelectorAll(".pick-item").forEach((x) => x.classList.remove("selected"));
+      el.classList.add("selected");
+    };
+    buddyPicker.appendChild(el);
+  });
+
+  // Build Sticker Dock
+  const stickerDock = document.getElementById("stickerDock");
+  Object.entries(STICKERS).forEach(([key, svg]) => {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "stk-btn"; btn.innerHTML = svg;
+    btn.onclick = () => {
+      spawnFloatingSticker(key);
+      if (joined) sendGameAction("react", { sticker: key });
+    };
+    stickerDock.appendChild(btn);
+  });
+
+  function spawnFloatingSticker(key) {
+    const svg = STICKERS[key]; if (!svg) return;
+    const node = document.createElement("div");
+    node.className = "float-sticker"; node.innerHTML = svg;
+    const r = (a, b) => Math.round(a + Math.random() * (b - a));
+    node.style.right = r(16, 80) + "px";
+    node.style.setProperty("--dx1", r(-20, 16) + "px");
+    node.style.setProperty("--dx2", r(-36, 22) + "px");
+    node.style.setProperty("--dx3", r(-45, 28) + "px");
+    floatLayer.appendChild(node);
+    setTimeout(() => node.remove(), 2250);
+  }
+
   document.getElementById("copyBtn").addEventListener("click", async () => {
     const b = document.getElementById("copyBtn");
-    try { await navigator.clipboard.writeText(location.href); b.textContent = "✓ Copied"; setTimeout(() => b.textContent = "🔗 Invite", 1500); }
+    try { await navigator.clipboard.writeText(location.href); b.textContent = "✓ Copied"; setTimeout(() => b.textContent = "🔗 Copy Invite", 1500); }
     catch (_) { prompt("Share game link:", location.href); }
   });
 
   function addChat(m) {
-    const d = document.createElement("div");
-    if (m.sys) { d.className = "c-sys"; d.textContent = m.text; }
-    else {
-      d.className = "c-msg";
-      const b = document.createElement("b"); b.textContent = m.name + ":";
-      d.appendChild(b); d.appendChild(document.createTextNode(m.text));
+    if (m.sys) {
+      const s = document.createElement("div"); s.className = "c-sys"; s.textContent = m.text;
+      chatLog.appendChild(s);
+    } else {
+      const row = document.createElement("div"); row.className = "chat-row";
+      const av = document.createElement("div"); av.className = "chat-av";
+      av.innerHTML = BUDDY_MAP[m.avatar] || BUDDY_MAP.mimi;
+      const bub = document.createElement("div"); bub.className = "chat-bubble";
+      const b = document.createElement("b"); b.textContent = m.name;
+      bub.appendChild(b); bub.appendChild(document.createTextNode(m.text));
+      row.append(av, bub); chatLog.appendChild(row);
     }
-    chatLog.appendChild(d);
     chatLog.scrollTop = chatLog.scrollHeight;
   }
 
@@ -511,7 +956,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     try {
       const res = await fetch(`/api/games/${GAME_ID}/sync`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cid: myCid, name: myName, avatar: myAvatar, action, since: lastMsgId, ...extra }),
+        body: JSON.stringify({ cid: myCid, name: myName, avatar: myAvatar, action, since: lastMsgId, since_react: lastReactId, ...extra }),
       });
       if (!res.ok) return null;
       const data = await res.json();
@@ -524,56 +969,66 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     if (!joined || polling) return;
     polling = true;
     try {
-      const q = new URLSearchParams({ cid: myCid, name: myName, avatar: myAvatar, since: String(lastMsgId) });
+      const q = new URLSearchParams({ cid: myCid, name: myName, avatar: myAvatar, since: String(lastMsgId), since_react: String(lastReactId) });
       const res = await fetch(`/api/games/${GAME_ID}/sync?${q.toString()}`, { cache: "no-store" });
       if (res.ok) applyServerData(await res.json());
     } catch (_) {} finally { polling = false; }
   }
 
   function renderPlayers(players, turnSeat) {
-    plCount.textContent = `${players.length} online`;
     playersBox.innerHTML = "";
     mySeat = players.findIndex((p) => p.cid === myCid);
     if (mySeat >= 0) {
       let label = `Seat #${mySeat + 1}`;
       if (GAME_TYPE === "chess") label = mySeat === 0 ? "White ♔" : "Black ♚";
-      else if (GAME_TYPE === "ttt") label = mySeat === 0 ? "You: 🎀" : "You: ⭐";
+      else if (GAME_TYPE === "ttt") label = mySeat === 0 ? "You: Pink Bow" : "You: Cocoa Heart";
       else if (GAME_TYPE === "c4") label = mySeat === 0 ? "You: Pink" : "You: Honey";
-      else if (GAME_TYPE === "carrom") label = mySeat === 0 ? "You: White Coins" : "You: Cocoa Coins";
+      else if (GAME_TYPE === "carrom") label = mySeat === 0 ? "You: Cream Coins" : "You: Cocoa Coins";
       else label = `You: ${COLOR_NAMES[mySeat % 4]}`;
       seatBadge.textContent = label;
     } else {
-      seatBadge.textContent = "Spectator 👀";
+      seatBadge.textContent = "Spectator";
     }
 
     players.forEach((p, idx) => {
-      const row = document.createElement("div");
-      row.className = "pl-row" + (idx === turnSeat ? " turn" : "");
-      const scoreTxt = currentData?.state?.scores ? ` • ${currentData.state.scores[idx] || 0}` : "";
-      row.innerHTML = `<span><span class="pl-dot" style="background:${PLAYER_COLORS[idx % 4]}"></span><span class="pn"></span></span><span>${idx === turnSeat ? "Turn ✨" : ""}${scoreTxt}</span>`;
-      row.querySelector(".pn").textContent = p.name + (p.cid === myCid ? " (You)" : "");
-      playersBox.appendChild(row);
+      const card = document.createElement("div");
+      card.className = "pl-card" + (idx === turnSeat ? " turn" : "");
+      const hasScores = currentData?.state?.scores && currentData.state.scores[idx] !== undefined;
+      card.innerHTML = `
+        <div class="pl-av">${BUDDY_MAP[p.avatar] || BUDDY_MAP.mimi}</div>
+        <div class="pl-name"></div>
+        ${idx === turnSeat ? `<span class="pl-tag">• ${p.cid === myCid ? "Your Turn" : "Turn"}</span>` : ""}
+        ${hasScores ? `<div class="pl-score">${currentData.state.scores[idx]}</div>` : ""}
+      `;
+      card.querySelector(".pl-name").textContent = p.name;
+      playersBox.appendChild(card);
     });
   }
 
   function applyServerData(data) {
+    const firstLoad = currentData === null;
     currentData = data;
-    (data.messages || []).forEach((m) => {
-      if (m.id > lastMsgId) { lastMsgId = m.id; addChat(m); }
+    (data.messages || []).forEach((m) => { if (m.id > lastMsgId) { lastMsgId = m.id; addChat(m); } });
+    (data.reactions || []).forEach((r) => {
+      if (r.id > lastReactId) {
+        lastReactId = r.id;
+        if (!firstLoad && r.sender !== myCid) spawnFloatingSticker(r.sticker);
+      }
     });
+
     const st = data.state || {};
     renderPlayers(data.players || [], st.turn ?? 0);
 
     if (st.winner !== null && st.winner !== undefined) {
-      if (st.winner === -1) turnText.textContent = "🤝 It's a Draw! Tap Rematch.";
+      if (st.winner === -1) turnText.textContent = "🤝 Draw! Rematch";
       else {
         const wName = (data.players[st.winner] && data.players[st.winner].name) || `Player ${st.winner + 1}`;
-        turnText.textContent = `🏆 ${wName} Won the Match!`;
+        turnText.textContent = `🏆 ${wName} Wins!`;
       }
     } else {
       const tIdx = st.turn ?? 0;
       const tName = (data.players[tIdx] && data.players[tIdx].name) || `Player ${tIdx + 1}`;
-      turnText.textContent = (tIdx === mySeat) ? `✨ Your Turn (${tName})` : `⏳ ${tName}'s Turn`;
+      turnText.textContent = (tIdx === mySeat) ? "• Your Turn" : `• ${tName}'s Turn`;
     }
 
     if (data.seq !== lastSeq) {
@@ -588,30 +1043,26 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   function canAct(st) {
-    if (mySeat < 0) return false;
-    if (st.winner !== null && st.winner !== undefined) return false;
-    return st.turn === mySeat;
+    return mySeat >= 0 && (st.winner === null || st.winner === undefined) && st.turn === mySeat;
   }
 
-  // ==================== 1. TIC-TAC-TOE ====================
+  // ==================== 1. TIC-TAC-TOE (Pink Bow vs Cocoa Heart) ====================
   function renderTTT(st) {
     boardStage.innerHTML = "";
-    const grid = document.createElement("div");
-    grid.className = "ttt-grid";
+    const wrap = document.createElement("div"); wrap.className = "ttt-wrap";
+    const grid = document.createElement("div"); grid.className = "ttt-grid";
     const winSet = new Set(st.winLine || []);
     (st.board || Array(9).fill(null)).forEach((val, idx) => {
       const cell = document.createElement("div");
       cell.className = "ttt-cell" + (winSet.has(idx) ? " win" : "");
-      cell.textContent = val === 0 ? "🎀" : (val === 1 ? "⭐" : "");
+      cell.innerHTML = val === 0 ? TTT_BOW : (val === 1 ? TTT_HEART : "");
       cell.onclick = () => {
         if (!canAct(st) || val !== null) return;
         const nb = [...st.board]; nb[idx] = mySeat;
         const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
         let winner = null, winLine = [];
         for (const l of lines) {
-          if (nb[l[0]] !== null && nb[l[0]] === nb[l[1]] && nb[l[1]] === nb[l[2]]) {
-            winner = nb[l[0]]; winLine = l; break;
-          }
+          if (nb[l[0]] !== null && nb[l[0]] === nb[l[1]] && nb[l[1]] === nb[l[2]]) { winner = nb[l[0]]; winLine = l; break; }
         }
         if (winner === null && nb.every((x) => x !== null)) winner = -1;
         const scores = [...(st.scores || [0, 0])];
@@ -620,131 +1071,130 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       };
       grid.appendChild(cell);
     });
-    boardStage.appendChild(grid);
+    wrap.appendChild(grid);
+    boardStage.appendChild(wrap);
   }
 
-  // ==================== 2. CONNECT 4 ====================
+  // ==================== 2. CONNECT 4 (With 1-7 Column Bar) ====================
   function renderC4(st) {
     boardStage.innerHTML = "";
-    const grid = document.createElement("div");
-    grid.className = "c4-board";
-    const winSet = new Set((st.winCells || []).map((c) => `${c[0]},${c[1]}`));
+    const wrap = document.createElement("div"); wrap.className = "c4-wrap";
+    const nums = document.createElement("div"); nums.className = "c4-nums";
     const b = st.board;
+
+    function dropCol(c) {
+      if (!canAct(st)) return;
+      let dropR = -1;
+      for (let rr = 5; rr >= 0; rr--) { if (b[rr][c] === null) { dropR = rr; break; } }
+      if (dropR < 0) return;
+      const nb = b.map((row) => [...row]); nb[dropR][c] = mySeat;
+      let winner = null, winCells = [];
+      for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+        const line = [[dropR, c]];
+        for (const sgn of [1, -1]) {
+          let rr = dropR + dr * sgn, cc = c + dc * sgn;
+          while (rr >= 0 && rr < 6 && cc >= 0 && cc < 7 && nb[rr][cc] === mySeat) {
+            line.push([rr, cc]); rr += dr * sgn; cc += dc * sgn;
+          }
+        }
+        if (line.length >= 4) { winner = mySeat; winCells = line; break; }
+      }
+      if (winner === null && nb[0].every((x) => x !== null)) winner = -1;
+      const scores = [...(st.scores || [0, 0])];
+      if (winner === 0 || winner === 1) scores[winner] += 1;
+      sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, winCells, scores } });
+    }
+
+    for (let c = 0; c < 7; c++) {
+      const n = document.createElement("div"); n.className = "c4-num"; n.textContent = String(c + 1);
+      n.onclick = () => dropCol(c);
+      nums.appendChild(n);
+    }
+    const grid = document.createElement("div"); grid.className = "c4-board";
+    const winSet = new Set((st.winCells || []).map((x) => `${x[0]},${x[1]}`));
     for (let r = 0; r < 6; r++) {
       for (let c = 0; c < 7; c++) {
         const cell = document.createElement("div");
         const v = b[r][c];
         cell.className = "c4-cell" + (v === 0 ? " p0" : (v === 1 ? " p1" : "")) + (winSet.has(`${r},${c}`) ? " win" : "");
-        cell.onclick = () => {
-          if (!canAct(st)) return;
-          let dropR = -1;
-          for (let rr = 5; rr >= 0; rr--) { if (b[rr][c] === null) { dropR = rr; break; } }
-          if (dropR < 0) return;
-          const nb = b.map((row) => [...row]);
-          nb[dropR][c] = mySeat;
-          let winner = null, winCells = [];
-          const dirs = [[0,1],[1,0],[1,1],[1,-1]];
-          for (const [dr, dc] of dirs) {
-            const line = [[dropR, c]];
-            for (const sgn of [1, -1]) {
-              let rr = dropR + dr * sgn, cc = c + dc * sgn;
-              while (rr >= 0 && rr < 6 && cc >= 0 && cc < 7 && nb[rr][cc] === mySeat) {
-                line.push([rr, cc]); rr += dr * sgn; cc += dc * sgn;
-              }
-            }
-            if (line.length >= 4) { winner = mySeat; winCells = line; break; }
-          }
-          if (winner === null && nb[0].every((x) => x !== null)) winner = -1;
-          const scores = [...(st.scores || [0, 0])];
-          if (winner === 0 || winner === 1) scores[winner] += 1;
-          sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, winCells, scores } });
-        };
+        cell.onclick = () => dropCol(c);
         grid.appendChild(cell);
       }
     }
-    boardStage.appendChild(grid);
+    wrap.append(nums, grid);
+    boardStage.appendChild(wrap);
   }
 
-  // ==================== 3. SAANP SEEDHI (SNAKES & LADDERS) ====================
+  // ==================== 3. SAANP SEEDHI ====================
   const LADDERS = { 4: 25, 13: 46, 33: 49, 42: 63, 50: 69, 62: 81, 74: 92 };
   const SNAKES = { 27: 5, 40: 3, 43: 18, 54: 31, 66: 45, 76: 58, 89: 53, 99: 41 };
 
   function tileXY(num, S) {
-    const idx = num - 1;
-    const rowFromBottom = Math.floor(idx / 10);
-    const colRaw = idx % 10;
-    const col = (rowFromBottom % 2 === 0) ? colRaw : (9 - colRaw);
-    const row = 9 - rowFromBottom;
-    const cell = S / 10;
-    return { x: col * cell + cell / 2, y: row * cell + cell / 2 };
+    const idx = num - 1, rBot = Math.floor(idx / 10), colRaw = idx % 10;
+    const col = (rBot % 2 === 0) ? colRaw : (9 - colRaw);
+    const row = 9 - rBot, C = S / 10;
+    return { x: col * C + C / 2, y: row * C + C / 2 };
   }
 
   function renderSnakes(st) {
     boardStage.innerHTML = "";
-    const cv = document.createElement("canvas");
-    cv.className = "game-cv";
-    cv.width = 500; cv.height = 500;
-    const ctx = cv.getContext("2d");
-    const S = 500, C = S / 10;
+    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 500; cv.height = 500;
+    const ctx = cv.getContext("2d"), S = 500, C = S / 10;
 
     for (let n = 1; n <= 100; n++) {
-      const p = tileXY(n, S);
-      const x = p.x - C / 2, y = p.y - C / 2;
-      ctx.fillStyle = ((Math.floor(y / C) + Math.floor(x / C)) % 2 === 0) ? "#FFF5F8" : "#FFE4EE";
+      const p = tileXY(n, S), x = p.x - C / 2, y = p.y - C / 2;
+      ctx.fillStyle = ((Math.floor(y / C) + Math.floor(x / C)) % 2 === 0) ? "#FFF7F9" : "#FCE6EE";
       ctx.fillRect(x, y, C, C);
-      ctx.strokeStyle = "#F5D5E0"; ctx.strokeRect(x, y, C, C);
+      ctx.strokeStyle = "#F0C8D6"; ctx.strokeRect(x, y, C, C);
       ctx.fillStyle = "#8C6D77"; ctx.font = "700 11px Nunito, sans-serif";
       ctx.fillText(String(n), x + 4, y + 14);
     }
 
-    // Draw Ladders
+    // Wooden Ladders
     Object.entries(LADDERS).forEach(([a, b]) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
       const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy);
       const nx = (-dy / len) * 6, ny = (dx / len) * 6;
-      ctx.strokeStyle = "#3EB489"; ctx.lineWidth = 3.2; ctx.lineCap = "round";
+      ctx.strokeStyle = "#C68B66"; ctx.lineWidth = 3.5; ctx.lineCap = "round";
       ctx.beginPath(); ctx.moveTo(p1.x + nx, p1.y + ny); ctx.lineTo(p2.x + nx, p2.y + ny);
       ctx.moveTo(p1.x - nx, p1.y - ny); ctx.lineTo(p2.x - nx, p2.y - ny); ctx.stroke();
       const steps = Math.max(3, Math.floor(len / 18));
       for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const mx = p1.x + dx * t, my = p1.y + dy * t;
+        const t = i / steps, mx = p1.x + dx * t, my = p1.y + dy * t;
         ctx.beginPath(); ctx.moveTo(mx + nx, my + ny); ctx.lineTo(mx - nx, my - ny); ctx.stroke();
       }
     });
 
-    // Draw Cute Curved Snakes
-    Object.entries(SNAKES).forEach(([a, b]) => {
+    // Cute Smiling Pastel Snakes
+    Object.entries(SNAKES).forEach(([a, b], idx) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
-      const mx = (p1.x + p2.x) / 2 + 24, my = (p1.y + p2.y) / 2 - 14;
-      ctx.strokeStyle = "#E86F8A"; ctx.lineWidth = 5; ctx.lineCap = "round";
+      const mx = (p1.x + p2.x) / 2 + (idx % 2 === 0 ? 26 : -26), my = (p1.y + p2.y) / 2 - 12;
+      const col = idx % 2 === 0 ? "#6EC5A0" : "#EC8AA9";
+      ctx.strokeStyle = "#463138"; ctx.lineWidth = 8.5; ctx.lineCap = "round";
       ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.quadraticCurveTo(mx, my, p2.x, p2.y); ctx.stroke();
-      ctx.fillStyle = "#E86F8A"; ctx.beginPath(); ctx.arc(p1.x, p1.y, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#FFF"; ctx.beginPath(); ctx.arc(p1.x - 2, p1.y - 2, 1.8, 0, Math.PI * 2); ctx.arc(p1.x + 2, p1.y - 2, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 5.5;
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.quadraticCurveTo(mx, my, p2.x, p2.y); ctx.stroke();
+      ctx.fillStyle = col; ctx.strokeStyle = "#463138"; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(p1.x, p1.y, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#463138";
+      ctx.beginPath(); ctx.arc(p1.x - 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.arc(p1.x + 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.fill();
     });
 
-    // Draw Player Tokens
     const pos = st.positions || [1, 1, 1, 1];
-    const pCount = Math.max(2, (currentData?.players?.length || 2));
+    const pCount = Math.max(2, currentData?.players?.length || 2);
     for (let i = 0; i < Math.min(4, pCount); i++) {
-      const pt = tileXY(Math.max(1, pos[i] || 1), S);
-      const off = [[-9,-7],[9,-7],[-9,9],[9,9]][i];
-      ctx.fillStyle = PLAYER_COLORS[i];
-      ctx.strokeStyle = "#463138"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(pt.x + off[0], pt.y + off[1], 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const pt = tileXY(Math.max(1, pos[i] || 1), S), off = [[-9,-7],[9,-7],[-9,9],[9,9]][i];
+      ctx.fillStyle = PLAYER_COLORS[i]; ctx.strokeStyle = "#463138"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(pt.x + off[0], pt.y + off[1], 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = "#FFF"; ctx.font = "800 9px Nunito"; ctx.textAlign = "center";
       ctx.fillText(String(i + 1), pt.x + off[0], pt.y + off[1] + 3);
     }
     boardStage.appendChild(cv);
 
-    const strip = document.createElement("div");
-    strip.className = "action-strip";
-    const dice = document.createElement("div");
-    dice.className = "dice-box";
+    const strip = document.createElement("div"); strip.className = "action-strip";
+    const dice = document.createElement("div"); dice.className = "dice-box";
     dice.textContent = st.dice ? ["","⚀","⚁","⚂","⚃","⚄","⚅"][st.dice] : "🎲";
-    const rollBtn = document.createElement("button");
-    rollBtn.className = "primary";
-    rollBtn.textContent = "Roll Dice 🎲";
+    const rollBtn = document.createElement("button"); rollBtn.className = "primary"; rollBtn.textContent = "Roll Dice 🎲";
     rollBtn.disabled = !canAct(st);
     rollBtn.onclick = () => {
       const pTotal = Math.max(2, Math.min(4, currentData.players.length));
@@ -756,21 +1206,18 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         if (LADDERS[nextPos]) { note += ` • Ladder to ${LADDERS[nextPos]}! 🪜`; nextPos = LADDERS[nextPos]; }
         else if (SNAKES[nextPos]) { note += ` • Snake to ${SNAKES[nextPos]}! 🐍`; nextPos = SNAKES[nextPos]; }
         npos[mySeat] = nextPos;
-      } else {
-        note += " (need exact 100!)";
-      }
+      } else note += " (need exact 100!)";
       const winner = npos[mySeat] === 100 ? mySeat : null;
       const nextTurn = (d === 6 && winner === null) ? mySeat : ((mySeat + 1) % pTotal);
       sendGameAction("state", { state: { ...st, positions: npos, dice: d, turn: nextTurn, winner, note } });
     };
-    const info = document.createElement("span");
-    info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
+    const info = document.createElement("span"); info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
     info.textContent = st.note || "Roll 6 for a bonus turn!";
     strip.append(dice, rollBtn, info);
     boardStage.appendChild(strip);
   }
 
-  // ==================== 4. LUDO (FULL 15x15 BOARD) ====================
+  // ==================== 4. LUDO (Pastel Cozy Board + Cute Pawns) ====================
   const LUDO_TRACK = [
     [6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
     [1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
@@ -785,75 +1232,87 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]]
   ];
   const LUDO_BASES = [
-    [[1.6,1.6],[1.6,3.4],[3.4,1.6],[3.4,3.4]],
-    [[1.6,10.6],[1.6,12.4],[3.4,10.6],[3.4,12.4]],
-    [[10.6,10.6],[10.6,12.4],[12.4,10.6],[12.4,12.4]],
-    [[10.6,1.6],[10.6,3.4],[12.4,1.6],[12.4,3.4]]
+    [[1.7,1.7],[1.7,4.1],[4.1,1.7],[4.1,4.1]],
+    [[1.7,10.9],[1.7,13.3],[4.1,10.9],[4.1,13.3]],
+    [[10.9,10.9],[10.9,13.3],[13.3,10.9],[13.3,13.3]],
+    [[10.9,1.7],[10.9,4.1],[13.3,1.7],[13.3,4.1]]
   ];
   const LUDO_SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+  const LUDO_YARD_BG = ["#FBCFE0", "#C5EBD7", "#C6E0FF", "#FDE7A2"];
 
   function ludoTokenCoord(pIdx, tIdx, val) {
     if (val === -1) return LUDO_BASES[pIdx][tIdx];
     if (val >= 0 && val <= 50) return LUDO_TRACK[(LUDO_START[pIdx] + val) % 52];
-    const h = Math.min(5, val - 51);
-    return LUDO_HOME_PATH[pIdx][h];
+    return LUDO_HOME_PATH[pIdx][Math.min(5, val - 51)];
   }
-
   function ludoMovable(tokens, pIdx, dice) {
     const res = [];
-    tokens[pIdx].forEach((v, ti) => {
-      if (v === -1 && dice === 6) res.push(ti);
-      else if (v >= 0 && v + dice <= 56) res.push(ti);
-    });
+    tokens[pIdx].forEach((v, ti) => { if ((v === -1 && dice === 6) || (v >= 0 && v + dice <= 56)) res.push(ti); });
     return res;
+  }
+
+  function drawCutePawn(ctx, cx, cy, color, glowing) {
+    ctx.save();
+    if (glowing) {
+      ctx.strokeStyle = "#463138"; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 13.5, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = color; ctx.strokeStyle = "#463138"; ctx.lineWidth = 1.9;
+    ctx.beginPath(); ctx.moveTo(cx - 8, cy + 9); ctx.quadraticCurveTo(cx, cy - 2, cx + 8, cy + 9); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy - 3.5, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.beginPath(); ctx.arc(cx - 2, cy - 5, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
 
   function renderLudo(st) {
     boardStage.innerHTML = "";
-    const cv = document.createElement("canvas");
-    cv.className = "game-cv";
-    cv.width = 480; cv.height = 480;
-    const ctx = cv.getContext("2d");
-    const C = 480 / 15;
-
+    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 480; cv.height = 480;
+    const ctx = cv.getContext("2d"), C = 480 / 15;
     ctx.fillStyle = "#FFFDF9"; ctx.fillRect(0, 0, 480, 480);
 
-    // 4 Corner Yards
-    const yards = [[0,0,PLAYER_COLORS[0]],[0,9,PLAYER_COLORS[1]],[9,9,PLAYER_COLORS[2]],[9,0,PLAYER_COLORS[3]]];
-    yards.forEach(([r, c, col]) => {
-      ctx.fillStyle = col; ctx.fillRect(c * C, r * C, 6 * C, 6 * C);
-      ctx.fillStyle = "#FFFDF9"; ctx.fillRect((c + 0.8) * C, (r + 0.8) * C, 4.4 * C, 4.4 * C);
+    [[0,0,0],[0,9,1],[9,9,2],[9,0,3]].forEach(([r, c, pi]) => {
+      ctx.fillStyle = LUDO_YARD_BG[pi]; ctx.fillRect(c * C, r * C, 6 * C, 6 * C);
+      ctx.strokeStyle = "#A68590"; ctx.lineWidth = 1.4; ctx.strokeRect(c * C, r * C, 6 * C, 6 * C);
+      ctx.fillStyle = "#FFFDF9"; ctx.fillRect((c + 0.7) * C, (r + 0.7) * C, 4.6 * C, 4.6 * C);
+      ctx.strokeRect((c + 0.7) * C, (r + 0.7) * C, 4.6 * C, 4.6 * C);
+      LUDO_BASES[pi].forEach(([br, bc]) => {
+        ctx.fillStyle = LUDO_YARD_BG[pi]; ctx.beginPath(); ctx.arc(bc * C, br * C, 12, 0, Math.PI * 2); ctx.fill();
+      });
     });
 
-    // Track & Home Paths
     LUDO_TRACK.forEach(([r, c], idx) => {
-      ctx.fillStyle = LUDO_SAFE.has(idx) ? "#FFE4EE" : "#FFFFFF";
       const sIdx = LUDO_START.indexOf(idx);
-      if (sIdx >= 0) ctx.fillStyle = PLAYER_COLORS[sIdx];
+      ctx.fillStyle = sIdx >= 0 ? LUDO_YARD_BG[sIdx] : (LUDO_SAFE.has(idx) ? "#FFF0F5" : "#FFFFFF");
       ctx.fillRect(c * C, r * C, C, C);
-      ctx.strokeStyle = "#E5C6D2"; ctx.strokeRect(c * C, r * C, C, C);
+      ctx.strokeStyle = "#E5C6D2"; ctx.lineWidth = 1; ctx.strokeRect(c * C, r * C, C, C);
       if (LUDO_SAFE.has(idx)) {
-        ctx.fillStyle = sIdx >= 0 ? "#FFF" : "#F07CA5";
-        ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = sIdx >= 0 ? "#463138" : "#F07CA5"; ctx.font = "14px sans-serif"; ctx.textAlign = "center";
         ctx.fillText("★", c * C + C / 2, r * C + C / 2 + 5);
       }
     });
 
-    LUDO_HOME_PATH.forEach((path, pIdx) => {
+    LUDO_HOME_PATH.forEach((path, pi) => {
       path.forEach(([r, c], i) => {
         if (i < 5) {
-          ctx.fillStyle = PLAYER_COLORS[pIdx];
-          ctx.fillRect(c * C, r * C, C, C);
+          ctx.fillStyle = LUDO_YARD_BG[pi]; ctx.fillRect(c * C, r * C, C, C);
           ctx.strokeStyle = "#FFF"; ctx.strokeRect(c * C, r * C, C, C);
         }
       });
     });
 
-    // Center Home Triangle Box
-    ctx.fillStyle = "#FFF0F5"; ctx.fillRect(6 * C, 6 * C, 3 * C, 3 * C);
-    ctx.strokeStyle = "#F07CA5"; ctx.lineWidth = 2; ctx.strokeRect(6 * C, 6 * C, 3 * C, 3 * C);
-    ctx.fillStyle = "#F07CA5"; ctx.font = "700 13px Quicksand"; ctx.textAlign = "center";
-    ctx.fillText("HOME", 7.5 * C, 7.5 * C + 5);
+    // 4 Center Pastel Triangles
+    const cx = 7.5 * C, cy = 7.5 * C;
+    const tris = [
+      [[6*C,6*C],[6*C,9*C],LUDO_YARD_BG[0]],
+      [[6*C,6*C],[9*C,6*C],LUDO_YARD_BG[1]],
+      [[9*C,6*C],[9*C,9*C],LUDO_YARD_BG[2]],
+      [[6*C,9*C],[9*C,9*C],LUDO_YARD_BG[3]]
+    ];
+    tris.forEach(([a, b, col]) => {
+      ctx.fillStyle = col; ctx.strokeStyle = "#A68590"; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.closePath(); ctx.fill(); ctx.stroke();
+    });
 
     const pTotal = Math.max(2, Math.min(4, currentData?.players?.length || 2));
     const movable = (canAct(st) && st.phase === "move") ? ludoMovable(st.tokens, mySeat, st.dice) : [];
@@ -862,21 +1321,18 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     for (let p = 0; p < pTotal; p++) {
       st.tokens[p].forEach((val, ti) => {
         const [r, c] = ludoTokenCoord(p, ti, val);
-        const cx = (val === -1 ? c * C : c * C + C / 2) + ((ti % 2) * 4 - 2);
-        const cy = (val === -1 ? r * C : r * C + C / 2) + (Math.floor(ti / 2) * 4 - 2);
+        const px = (val === -1 ? c * C : c * C + C / 2) + ((ti % 2) * 4 - 2);
+        const py = (val === -1 ? r * C : r * C + C / 2) + (Math.floor(ti / 2) * 4 - 2);
         const isMov = (p === mySeat && movable.includes(ti));
-        ctx.fillStyle = PLAYER_COLORS[p];
-        ctx.strokeStyle = isMov ? "#463138" : "#FFF";
-        ctx.lineWidth = isMov ? 3.5 : 2;
-        ctx.beginPath(); ctx.arc(cx, cy, isMov ? 12 : 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        if (isMov) hitSpots.push({ ti, cx, cy });
+        drawCutePawn(ctx, px, py, PLAYER_COLORS[p], isMov);
+        if (isMov) hitSpots.push({ ti, cx: px, cy: py });
       });
     }
 
-    function executeLudoMove(ti) {
+    function executeLudoMove(ti, diceVal) {
       const ntok = st.tokens.map((arr) => [...arr]);
-      let v = ntok[mySeat][ti];
-      const nextV = (v === -1) ? 0 : (v + st.dice);
+      const v = ntok[mySeat][ti];
+      const nextV = (v === -1) ? 0 : (v + diceVal);
       ntok[mySeat][ti] = nextV;
       let captured = false;
       if (nextV >= 0 && nextV <= 50) {
@@ -885,71 +1341,52 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
           for (let op = 0; op < pTotal; op++) {
             if (op === mySeat) continue;
             ntok[op].forEach((ov, oti) => {
-              if (ov >= 0 && ov <= 50 && ((LUDO_START[op] + ov) % 52) === gCell) {
-                ntok[op][oti] = -1; captured = true;
-              }
+              if (ov >= 0 && ov <= 50 && ((LUDO_START[op] + ov) % 52) === gCell) { ntok[op][oti] = -1; captured = true; }
             });
           }
         }
       }
       const winner = ntok[mySeat].every((x) => x === 56) ? mySeat : null;
-      const bonus = (st.dice === 6 || captured || nextV === 56) && winner === null;
+      const bonus = (diceVal === 6 || captured || nextV === 56) && winner === null;
       const nextTurn = bonus ? mySeat : ((mySeat + 1) % pTotal);
-      const note = captured ? `${myName} captured a token! 💥 Bonus turn!` : (bonus ? `${myName} gets a bonus roll! ✨` : `${myName} moved`);
-      sendGameAction("state", { state: { ...st, tokens: ntok, phase: "roll", turn: nextTurn, winner, note } });
+      const note = captured ? `${myName} captured a token! 💥 Bonus roll!` : (bonus ? `${myName} gets a bonus roll! ✨` : `${myName} moved`);
+      sendGameAction("state", { state: { ...st, dice: diceVal, tokens: ntok, phase: "roll", turn: nextTurn, winner, note } });
     }
 
     cv.onclick = (e) => {
       if (!hitSpots.length) return;
       const rect = cv.getBoundingClientRect();
-      const x = (e.clientX - rect.left) * (480 / rect.width);
-      const y = (e.clientY - rect.top) * (480 / rect.height);
+      const x = (e.clientX - rect.left) * (480 / rect.width), y = (e.clientY - rect.top) * (480 / rect.height);
       let best = null, bestD = 32;
-      hitSpots.forEach((h) => {
-        const d = Math.hypot(h.cx - x, h.cy - y);
-        if (d < bestD) { bestD = d; best = h.ti; }
-      });
-      if (best !== null) executeLudoMove(best);
+      hitSpots.forEach((h) => { const d = Math.hypot(h.cx - x, h.cy - y); if (d < bestD) { bestD = d; best = h.ti; } });
+      if (best !== null) executeLudoMove(best, st.dice);
     };
     boardStage.appendChild(cv);
 
-    const strip = document.createElement("div");
-    strip.className = "action-strip";
-    const dice = document.createElement("div");
-    dice.className = "dice-box";
+    const strip = document.createElement("div"); strip.className = "action-strip";
+    const dice = document.createElement("div"); dice.className = "dice-box";
     dice.textContent = st.dice ? ["","⚀","⚁","⚂","⚃","⚄","⚅"][st.dice] : "🎲";
-    const rollBtn = document.createElement("button");
-    rollBtn.className = "primary";
-    rollBtn.textContent = st.phase === "move" && canAct(st) ? "Tap a Glowing Token" : "Roll Dice 🎲";
+    const rollBtn = document.createElement("button"); rollBtn.className = "primary";
+    rollBtn.textContent = (st.phase === "move" && canAct(st)) ? "Tap a Highlighted Pawn" : "Roll Dice 🎲";
     rollBtn.disabled = !canAct(st) || st.phase !== "roll";
     rollBtn.onclick = () => {
       const d = 1 + Math.floor(Math.random() * 6);
       const mov = ludoMovable(st.tokens, mySeat, d);
-      if (mov.length === 0) {
-        sendGameAction("state", {
-          state: { ...st, dice: d, phase: "roll", turn: (mySeat + 1) % pTotal, note: `${myName} rolled ${d} (no move)` }
-        });
-      } else if (mov.length === 1) {
-        st.dice = d;
-        executeLudoMove(mov[0]);
-      } else {
-        sendGameAction("state", {
-          state: { ...st, dice: d, phase: "move", note: `${myName} rolled ${d} — pick a token!` }
-        });
-      }
+      if (mov.length === 0) sendGameAction("state", { state: { ...st, dice: d, phase: "roll", turn: (mySeat + 1) % pTotal, note: `${myName} rolled ${d} (no move)` } });
+      else if (mov.length === 1) executeLudoMove(mov[0], d);
+      else sendGameAction("state", { state: { ...st, dice: d, phase: "move", note: `${myName} rolled ${d} — pick a pawn!` } });
     };
-    const info = document.createElement("span");
-    info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
-    info.textContent = st.note || "Roll 6 to bring a token out!";
+    const info = document.createElement("span"); info.style.cssText = "font-size:13px;font-weight:700;color:var(--text-2);";
+    info.textContent = st.note || "Roll 6 to bring a pawn out!";
     strip.append(dice, rollBtn, info);
     boardStage.appendChild(strip);
   }
 
-  // ==================== 5. CHESS (FULL LEGAL MOVES) ====================
+  // ==================== 5. CHESS (With A-H / 1-8 Coordinates) ====================
   const CHESS_GLYPH = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙", k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
   let chessSel = null;
-
   function isWhiteP(ch) { return ch && ch === ch.toUpperCase(); }
+
   function chessRawMoves(b, r, c) {
     const p = b[r][c]; if (!p) return [];
     const w = isWhiteP(p), low = p.toLowerCase(), res = [];
@@ -959,23 +1396,17 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       const dir = w ? -1 : 1;
       if (inB(r + dir, c) && !b[r + dir][c]) {
         res.push([r + dir, c]);
-        if ((w && r === 6) || (!w && r === 1)) {
-          if (!b[r + dir * 2][c]) res.push([r + dir * 2, c]);
-        }
+        if (((w && r === 6) || (!w && r === 1)) && !b[r + dir * 2][c]) res.push([r + dir * 2, c]);
       }
-      for (const dc of [-1, 1]) {
-        if (inB(r + dir, c + dc) && isEnemy(r + dir, c + dc)) res.push([r + dir, c + dc]);
-      }
+      for (const dc of [-1, 1]) if (inB(r + dir, c + dc) && isEnemy(r + dir, c + dc)) res.push([r + dir, c + dc]);
     } else if (low === "n") {
       for (const [dr, dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
-        const rr = r + dr, cc = c + dc;
-        if (inB(rr, cc) && (!b[rr][cc] || isEnemy(rr, cc))) res.push([rr, cc]);
+        const rr = r + dr, cc = c + dc; if (inB(rr, cc) && (!b[rr][cc] || isEnemy(rr, cc))) res.push([rr, cc]);
       }
     } else if (low === "k") {
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
         if (!dr && !dc) continue;
-        const rr = r + dr, cc = c + dc;
-        if (inB(rr, cc) && (!b[rr][cc] || isEnemy(rr, cc))) res.push([rr, cc]);
+        const rr = r + dr, cc = c + dc; if (inB(rr, cc) && (!b[rr][cc] || isEnemy(rr, cc))) res.push([rr, cc]);
       }
     } else {
       const dirs = [];
@@ -994,14 +1425,11 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   function isKingInCheck(b, whiteKing) {
-    let kr = -1, kc = -1;
-    const target = whiteKing ? "K" : "k";
+    let kr = -1, kc = -1, target = whiteKing ? "K" : "k";
     for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (b[r][c] === target) { kr = r; kc = c; }
     if (kr < 0) return true;
     for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
-      if (b[r][c] && isWhiteP(b[r][c]) !== whiteKing) {
-        if (chessRawMoves(b, r, c).some(([mr, mc]) => mr === kr && mc === kc)) return true;
-      }
+      if (b[r][c] && isWhiteP(b[r][c]) !== whiteKing && chessRawMoves(b, r, c).some(([mr, mc]) => mr === kr && mc === kc)) return true;
     }
     return false;
   }
@@ -1010,36 +1438,39 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     const p = b[r][c]; if (!p) return [];
     const w = isWhiteP(p);
     return chessRawMoves(b, r, c).filter(([tr, tc]) => {
-      const nb = b.map((row) => [...row]);
-      nb[tr][tc] = nb[r][c]; nb[r][c] = "";
+      const nb = b.map((row) => [...row]); nb[tr][tc] = nb[r][c]; nb[r][c] = "";
       return !isKingInCheck(nb, w);
     });
   }
 
   function renderChess(st) {
     boardStage.innerHTML = "";
-    const grid = document.createElement("div");
-    grid.className = "chess-grid";
-    const b = st.board;
+    const outer = document.createElement("div"); outer.className = "chess-outer";
+    const mid = document.createElement("div"); mid.className = "chess-mid";
     const flip = (mySeat === 1);
+
+    const ranks = document.createElement("div"); ranks.className = "ch-ranks";
+    for (let i = 0; i < 8; i++) {
+      const d = document.createElement("div"); d.textContent = String(flip ? i + 1 : 8 - i);
+      ranks.appendChild(d);
+    }
+
+    const grid = document.createElement("div"); grid.className = "chess-grid";
+    const b = st.board;
     const legal = chessSel ? chessLegalMoves(b, chessSel[0], chessSel[1]) : [];
     const legalMap = new Set(legal.map(([r, c]) => `${r},${c}`));
 
     for (let vi = 0; vi < 8; vi++) {
       for (let vj = 0; vj < 8; vj++) {
-        const r = flip ? 7 - vi : vi;
-        const c = flip ? 7 - vj : vj;
-        const sq = document.createElement("div");
-        const p = b[r][c];
+        const r = flip ? 7 - vi : vi, c = flip ? 7 - vj : vj;
+        const sq = document.createElement("div"), p = b[r][c];
         const isSel = chessSel && chessSel[0] === r && chessSel[1] === c;
         const isLeg = legalMap.has(`${r},${c}`);
         sq.className = "ch-sq " + ((r + c) % 2 === 0 ? "light" : "dark")
           + (isSel ? " sel" : "") + (isLeg ? (p ? " cap" : " hint") : "");
         if (p) {
-          const sp = document.createElement("span");
-          sp.className = isWhiteP(p) ? "pc-w" : "pc-b";
-          sp.textContent = CHESS_GLYPH[p];
-          sq.appendChild(sp);
+          const sp = document.createElement("span"); sp.className = isWhiteP(p) ? "pc-w" : "pc-b";
+          sp.textContent = CHESS_GLYPH[p]; sq.appendChild(sp);
         }
         sq.onclick = () => {
           if (!canAct(st)) return;
@@ -1052,24 +1483,29 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
             nb[r][c] = movedP; nb[chessSel[0]][chessSel[1]] = "";
             chessSel = null;
             const oppWhite = !myWhite;
-            let oppHasMove = false;
+            let oppHas = false;
             for (let rr = 0; rr < 8; rr++) for (let cc = 0; cc < 8; cc++) {
-              if (nb[rr][cc] && isWhiteP(nb[rr][cc]) === oppWhite && chessLegalMoves(nb, rr, cc).length) oppHasMove = true;
+              if (nb[rr][cc] && isWhiteP(nb[rr][cc]) === oppWhite && chessLegalMoves(nb, rr, cc).length) oppHas = true;
             }
             const inChk = isKingInCheck(nb, oppWhite);
             let winner = null, note = inChk ? "Check! 👑" : "";
-            if (!oppHasMove) { winner = inChk ? mySeat : -1; note = inChk ? "Checkmate! 🏆" : "Stalemate!"; }
+            if (!oppHas) { winner = inChk ? mySeat : -1; note = inChk ? "Checkmate! 🏆" : "Stalemate!"; }
             sendGameAction("state", { state: { ...st, board: nb, turn: 1 - mySeat, winner, note } });
-          } else if (p && isWhiteP(p) === myWhite) {
-            chessSel = [r, c]; renderChess(st);
-          } else {
-            chessSel = null; renderChess(st);
-          }
+          } else if (p && isWhiteP(p) === myWhite) { chessSel = [r, c]; renderChess(st); }
+          else { chessSel = null; renderChess(st); }
         };
         grid.appendChild(sq);
       }
     }
-    boardStage.appendChild(grid);
+
+    const files = document.createElement("div"); files.className = "ch-files";
+    const fChars = flip ? ["H","G","F","E","D","C","B","A"] : ["A","B","C","D","E","F","G","H"];
+    fChars.forEach((ch) => { const d = document.createElement("div"); d.textContent = ch; files.appendChild(d); });
+
+    mid.append(ranks, grid);
+    outer.append(mid, files);
+    boardStage.appendChild(outer);
+
     if (st.note) {
       const n = document.createElement("div");
       n.style.cssText = "font-size:13px;font-weight:800;color:var(--accent);";
@@ -1078,69 +1514,106 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  // ==================== 6. CARROM (2D PHYSICS STRIKER BOARD) ====================
+  // ==================== 6. CARROM (Mandala Cozy Wood Board + Clean Physics) ====================
   let carromAnim = null;
-  let carromSimCoins = null;
-  let carromStriker = null;
-  let carromDragging = false;
-  let carromDragPt = null;
   let carromSliderX = 240;
+  let activeCarromDrag = null; // Prevents duplicate window listeners on re-render
+
+  window.addEventListener("mousemove", (e) => { if (activeCarromDrag) activeCarromDrag.move(e); });
+  window.addEventListener("mouseup", () => { if (activeCarromDrag) activeCarromDrag.end(); });
+  window.addEventListener("touchend", () => { if (activeCarromDrag) activeCarromDrag.end(); });
 
   function drawCarromBoard(ctx, coins, striker, dragPt) {
     const S = 480;
-    ctx.fillStyle = "#C99679"; ctx.fillRect(0, 0, S, S);
-    ctx.fillStyle = "#FFF5E6"; ctx.fillRect(22, 22, S - 44, S - 44);
-    ctx.strokeStyle = "#8C5E46"; ctx.lineWidth = 3; ctx.strokeRect(22, 22, S - 44, S - 44);
+    // Outer Warm Wood Frame
+    ctx.fillStyle = "#B38063"; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = "#7D523C"; ctx.lineWidth = 5; ctx.strokeRect(2.5, 2.5, S - 5, S - 5);
+    // Cream Wood Play Surface
+    ctx.fillStyle = "#F7E7D5"; ctx.fillRect(24, 24, S - 48, S - 48);
+    ctx.strokeStyle = "#8C5E46"; ctx.lineWidth = 2.5; ctx.strokeRect(24, 24, S - 48, S - 48);
 
-    // 4 Corner Pockets
-    const pockets = [[38,38],[S-38,38],[38,S-38],[S-38,S-38]];
+    // Subtle Wood Grain Lines
+    ctx.strokeStyle = "rgba(179, 128, 99, 0.14)"; ctx.lineWidth = 2;
+    for (let y = 44; y < S - 36; y += 26) {
+      ctx.beginPath(); ctx.moveTo(26, y); ctx.bezierCurveTo(150, y + 6, 330, y - 6, S - 26, y); ctx.stroke();
+    }
+
+    // 4 Netted Corner Pockets
+    const pockets = [[42,42],[S-42,42],[42,S-42],[S-42,S-42]];
     pockets.forEach(([px, py]) => {
-      ctx.fillStyle = "#362228"; ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#4A3631"; ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 1;
+      for (let d = -12; d <= 12; d += 6) {
+        ctx.beginPath(); ctx.moveTo(px + d, py - 14); ctx.lineTo(px + d, py + 14);
+        ctx.moveTo(px - 14, py + d); ctx.lineTo(px + 14, py + d); ctx.stroke();
+      }
+      ctx.strokeStyle = "#7D523C"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 19, 0, Math.PI * 2); ctx.stroke();
     });
 
-    // Center Design
-    ctx.strokeStyle = "#F07CA5"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(S/2, S/2, 56, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(S/2, S/2, 16, 0, Math.PI * 2); ctx.stroke();
-
-    // Baselines
-    ctx.strokeStyle = "#D4A387"; ctx.lineWidth = 2;
-    ctx.strokeRect(92, 74, S - 184, 24);
-    ctx.strokeRect(92, S - 98, S - 184, 24);
-    [[92,86],[S-92,86],[92,S-86],[S-92,S-86]].forEach(([x,y]) => {
-      ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+    // Diagonal Corner Arrows
+    ctx.strokeStyle = "#A3725B"; ctx.lineWidth = 1.6;
+    [[64,64,148,148],[S-64,64,S-148,148],[64,S-64,148,S-148],[S-64,S-64,S-148,S-148]].forEach(([x1,y1,x2,y2]) => {
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     });
 
-    // Aim line while dragging striker
+    // Center Rose Mandala Flower
+    ctx.strokeStyle = "#D6829F"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(S/2, S/2, 58, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#FBE2EA"; ctx.beginPath(); ctx.arc(S/2, S/2, 46, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      ctx.fillStyle = i % 2 === 0 ? "#F497B8" : "#FDECF2";
+      ctx.beginPath();
+      ctx.ellipse(S/2 + Math.cos(a) * 26, S/2 + Math.sin(a) * 26, 14, 7, a, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(S/2, S/2, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Baselines + Pink Circles
+    ctx.strokeStyle = "#B37D63"; ctx.lineWidth = 1.8;
+    ctx.strokeRect(94, 76, S - 188, 22);
+    ctx.strokeRect(94, S - 98, S - 188, 22);
+    ctx.strokeRect(76, 94, 22, S - 188);
+    ctx.strokeRect(S - 98, 94, 22, S - 188);
+    [[94,87],[S-94,87],[94,S-87],[S-94,S-87]].forEach(([x,y]) => {
+      ctx.fillStyle = "#F5A3BF"; ctx.strokeStyle = "#8C5E46"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+
+    // Aim Dashed Line
     if (dragPt && striker) {
       const dx = striker.x - dragPt.x, dy = striker.y - dragPt.y;
-      ctx.strokeStyle = "rgba(240,124,165,0.85)"; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
-      ctx.beginPath(); ctx.moveTo(striker.x, striker.y); ctx.lineTo(striker.x + dx * 1.6, striker.y + dy * 1.6); ctx.stroke();
+      ctx.strokeStyle = "rgba(140, 82, 98, 0.85)"; ctx.lineWidth = 2.6; ctx.setLineDash([6, 6]);
+      ctx.beginPath(); ctx.moveTo(striker.x, striker.y); ctx.lineTo(striker.x + dx * 1.65, striker.y + dy * 1.65); ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Draw Coins
+    // Coins (Cream, Cocoa, Pink Queen)
     coins.forEach((c) => {
       if (c.pocketed) return;
-      ctx.fillStyle = c.t === "q" ? "#F07CA5" : (c.t === "w" ? "#FFFDF9" : "#463138");
-      ctx.strokeStyle = c.t === "w" ? "#C4A8B2" : "#FFF";
+      ctx.fillStyle = c.t === "q" ? "#F07CA5" : (c.t === "w" ? "#FFFDF7" : "#6E4C3E");
+      ctx.strokeStyle = c.t === "w" ? "#B89A89" : "#463138";
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = c.t === "w" ? "rgba(184,154,137,0.5)" : "rgba(255,255,255,0.28)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(c.x, c.y, c.r - 4, 0, Math.PI * 2); ctx.stroke();
     });
 
-    // Draw Striker
+    // Ornate Pink Striker
     if (striker) {
-      ctx.fillStyle = "#7CC6FE"; ctx.strokeStyle = "#463138"; ctx.lineWidth = 2.5;
+      ctx.fillStyle = "#F8A5C2"; ctx.strokeStyle = "#7D4758"; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.arc(striker.x, striker.y, striker.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#FFF"; ctx.beginPath(); ctx.arc(striker.x, striker.y, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#FFF"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(striker.x, striker.y, striker.r - 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(striker.x, striker.y, 4, 0, Math.PI * 2); ctx.fill();
     }
   }
 
   function runCarromPhysics(cv, startCoins, strikerObj, onSettled) {
     cancelAnimationFrame(carromAnim);
-    const ctx = cv.getContext("2d");
-    const S = 480, minB = 22, maxB = S - 22;
-    const pockets = [[38,38],[S-38,38],[38,S-38],[S-38,S-38]];
+    const ctx = cv.getContext("2d"), S = 480, minB = 24, maxB = S - 24;
+    const pockets = [[42,42],[S-42,42],[42,S-42],[S-42,S-42]];
     const bodies = startCoins.map((c) => ({ ...c, vx: 0, vy: 0 }));
     const st = { ...strikerObj, isStriker: true, pocketed: false };
     const all = [...bodies, st];
@@ -1152,14 +1625,11 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         if (b.pocketed) continue;
         b.x += b.vx; b.y += b.vy;
         b.vx *= 0.978; b.vy *= 0.978;
-        if (Math.hypot(b.vx, b.vy) < 0.09) { b.vx = 0; b.vy = 0; }
-        else moving = true;
-
+        if (Math.hypot(b.vx, b.vy) < 0.09) { b.vx = 0; b.vy = 0; } else moving = true;
         if (b.x - b.r < minB) { b.x = minB + b.r; b.vx = -b.vx * 0.85; }
         if (b.x + b.r > maxB) { b.x = maxB - b.r; b.vx = -b.vx * 0.85; }
         if (b.y - b.r < minB) { b.y = minB + b.r; b.vy = -b.vy * 0.85; }
         if (b.y + b.r > maxB) { b.y = maxB - b.r; b.vy = -b.vy * 0.85; }
-
         for (const [px, py] of pockets) {
           if (Math.hypot(b.x - px, b.y - py) < 20) {
             b.pocketed = true; b.vx = 0; b.vy = 0;
@@ -1167,29 +1637,19 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
           }
         }
       }
-
-      // Elastic collisions
       for (let i = 0; i < all.length; i++) {
         for (let j = i + 1; j < all.length; j++) {
           const a = all[i], b = all[j];
           if (a.pocketed || b.pocketed) continue;
           const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy), minD = a.r + b.r;
           if (dist > 0 && dist < minD) {
-            const nx = dx / dist, ny = dy / dist;
-            const overlap = (minD - dist) / 2;
-            a.x -= nx * overlap; a.y -= ny * overlap;
-            b.x += nx * overlap; b.y += ny * overlap;
-            const dvx = a.vx - b.vx, dvy = a.vy - b.vy;
-            const dot = dvx * nx + dvy * ny;
-            if (dot > 0) {
-              const imp = dot * 0.92;
-              a.vx -= imp * nx; a.vy -= imp * ny;
-              b.vx += imp * nx; b.vy += imp * ny;
-            }
+            const nx = dx / dist, ny = dy / dist, ov = (minD - dist) / 2;
+            a.x -= nx * ov; a.y -= ny * ov; b.x += nx * ov; b.y += ny * ov;
+            const dot = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+            if (dot > 0) { const imp = dot * 0.92; a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny; }
           }
         }
       }
-
       drawCarromBoard(ctx, bodies, st.pocketed ? null : st, null);
       if (moving) carromAnim = requestAnimationFrame(step);
       else onSettled(bodies.map(({vx, vy, ...rest}) => rest), newlyPocketed);
@@ -1206,50 +1666,39 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   function renderCarrom(st) {
+    activeCarromDrag = null;
     boardStage.innerHTML = "";
-    const cv = document.createElement("canvas");
-    cv.className = "game-cv";
-    cv.width = 480; cv.height = 480;
+    const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 480; cv.height = 480;
     const ctx = cv.getContext("2d");
-
     const myTurn = canAct(st);
-    const strikerY = (st.turn === 0) ? (480 - 86) : 86;
-    carromStriker = { x: carromSliderX, y: strikerY, r: 15 };
-    drawCarromBoard(ctx, st.coins, myTurn ? carromStriker : null, null);
+    const strikerY = (st.turn === 0) ? (480 - 87) : 87;
+    const strikerObj = { x: carromSliderX, y: strikerY, r: 15 };
+    let dragging = false, dragPt = null;
+
+    drawCarromBoard(ctx, st.coins, myTurn ? strikerObj : null, null);
 
     function ptFromEv(e) {
-      const rect = cv.getBoundingClientRect();
-      const t = e.touches ? e.touches[0] : e;
+      const rect = cv.getBoundingClientRect(), t = e.touches ? e.touches[0] : e;
       return { x: (t.clientX - rect.left) * (480 / rect.width), y: (t.clientY - rect.top) * (480 / rect.height) };
     }
-
-    function onStart(e) {
-      if (!myTurn) return;
-      const p = ptFromEv(e);
-      if (Math.hypot(p.x - carromStriker.x, p.y - carromStriker.y) < 34) {
-        carromDragging = true; carromDragPt = p;
-      }
-    }
     function onMove(e) {
-      if (!carromDragging) return;
-      e.preventDefault();
-      carromDragPt = ptFromEv(e);
-      drawCarromBoard(ctx, st.coins, carromStriker, carromDragPt);
+      if (!dragging) return;
+      if (e.cancelable) e.preventDefault();
+      dragPt = ptFromEv(e);
+      drawCarromBoard(ctx, st.coins, strikerObj, dragPt);
     }
     function onEnd() {
-      if (!carromDragging) return;
-      carromDragging = false;
-      const dx = carromStriker.x - carromDragPt.x, dy = carromStriker.y - carromDragPt.y;
-      carromDragPt = null;
+      if (!dragging) return;
+      dragging = false; activeCarromDrag = null;
+      const dx = strikerObj.x - dragPt.x, dy = strikerObj.y - dragPt.y; dragPt = null;
       const power = Math.min(20, Math.hypot(dx, dy) * 0.19);
-      if (power < 1.5) { drawCarromBoard(ctx, st.coins, carromStriker, null); return; }
-      const ang = Math.atan2(dy, dx);
-      const vx = Math.cos(ang) * power, vy = Math.sin(ang) * power;
+      if (power < 1.5) { drawCarromBoard(ctx, st.coins, strikerObj, null); return; }
+      const ang = Math.atan2(dy, dx), vx = Math.cos(ang) * power, vy = Math.sin(ang) * power;
       const beforeCoins = st.coins.map((c) => ({ ...c }));
-      const shotObj = { id: Date.now(), shooter: myCid, sx: carromStriker.x, sy: carromStriker.y, vx, vy, beforeCoins };
+      const shotObj = { id: Date.now(), shooter: myCid, sx: strikerObj.x, sy: strikerObj.y, vx, vy, beforeCoins };
       lastShotId = shotObj.id;
 
-      runCarromPhysics(cv, beforeCoins, { x: carromStriker.x, y: carromStriker.y, r: 15, vx, vy }, (finalCoins, pock) => {
+      runCarromPhysics(cv, beforeCoins, { x: strikerObj.x, y: strikerObj.y, r: 15, vx, vy }, (finalCoins, pock) => {
         const scores = [...(st.scores || [0, 0])];
         let scoredOwn = false;
         const myCoinType = mySeat === 0 ? "w" : "b";
@@ -1267,22 +1716,25 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         sendGameAction("state", { state: { ...st, coins: finalCoins, scores, turn: nextTurn, winner, lastShot: shotObj } });
       });
     }
+    function onStart(e) {
+      if (!myTurn) return;
+      const p = ptFromEv(e);
+      if (Math.hypot(p.x - strikerObj.x, p.y - strikerObj.y) < 36) {
+        dragging = true; dragPt = p;
+        activeCarromDrag = { move: onMove, end: onEnd };
+      }
+    }
 
     cv.addEventListener("mousedown", onStart);
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onEnd);
     cv.addEventListener("touchstart", onStart, { passive: true });
     cv.addEventListener("touchmove", onMove, { passive: false });
-    cv.addEventListener("touchend", onEnd);
     boardStage.appendChild(cv);
 
-    const sw = document.createElement("div");
-    sw.className = "slider-wrap";
-    sw.innerHTML = `<span style="font-size:12px;font-weight:800;">Striker</span><input type="range" min="100" max="380" value="${carromSliderX}" ${myTurn ? "" : "disabled"} /><span style="font-size:11.5px;color:var(--text-2);font-weight:700;">Drag striker back to shoot!</span>`;
+    const sw = document.createElement("div"); sw.className = "slider-wrap";
+    sw.innerHTML = `<span style="font-size:12px;font-weight:800;">Striker Position</span><input type="range" min="100" max="380" value="${carromSliderX}" ${myTurn ? "" : "disabled"} /><span style="font-size:11.5px;color:var(--text-2);font-weight:700;">Pull striker back to shoot</span>`;
     sw.querySelector("input").addEventListener("input", (e) => {
-      carromSliderX = Number(e.target.value);
-      carromStriker.x = carromSliderX;
-      drawCarromBoard(ctx, st.coins, myTurn ? carromStriker : null, null);
+      carromSliderX = Number(e.target.value); strikerObj.x = carromSliderX;
+      drawCarromBoard(ctx, st.coins, myTurn ? strikerObj : null, null);
     });
     boardStage.appendChild(sw);
   }
@@ -1296,15 +1748,10 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     else if (GAME_TYPE === "carrom") renderCarrom(st);
   }
 
-  document.getElementById("resetBtn").addEventListener("click", () => {
-    chessSel = null;
-    sendGameAction("reset");
-  });
-
+  document.getElementById("resetBtn").addEventListener("click", () => { chessSel = null; sendGameAction("reset"); });
   chatForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const txt = chatInput.value.trim();
-    if (!txt) return;
+    const txt = chatInput.value.trim(); if (!txt) return;
     chatInput.value = "";
     sendGameAction("chat", { text: txt });
   });
@@ -1317,10 +1764,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     await sendGameAction("join");
     setInterval(pollGame, 1000);
   });
-
   nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinBtn.click(); });
 })();
 </script>
 </body>
 </html>
-"""
