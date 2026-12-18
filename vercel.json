@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://deferred-resume-inflation-shortcuts.trycloudflare.com/$1"
+      "destination": "https://having-studies-bible-judgment.trycloudflare.com/$1"
     }
   ]
 }
