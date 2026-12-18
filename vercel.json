@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://having-studies-bible-judgment.trycloudflare.com/$1"
+      "destination": "https://privacy-respondent-orientation-historic.trycloudflare.com/$1"
     }
   ]
 }
