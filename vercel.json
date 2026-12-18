@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://barely-rolled-why-population.trycloudflare.com/$1"
+      "destination": "https://deferred-resume-inflation-shortcuts.trycloudflare.com/$1"
     }
   ]
 }
