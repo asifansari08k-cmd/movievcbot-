@@ -1769,3 +1769,4 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 </script>
 </body>
 </html>
+"""
