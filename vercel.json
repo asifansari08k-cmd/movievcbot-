@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://beta-safer-navy-ethernet.trycloudflare.com/$1"
+      "destination": "https://brussels-grain-coordinator-diabetes.trycloudflare.com/$1"
     }
   ]
 }
