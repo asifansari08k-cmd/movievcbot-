@@ -29,7 +29,7 @@ asyncio.set_event_loop(loop)
 import aiohttp
 from aiohttp import web
 from pyrogram import Client, enums, filters
-from pyrogram.errors import MessageNotModified
+from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.types import (
     BotCommand,
     CallbackQuery,
@@ -62,10 +62,12 @@ SERVER_PORT = int(os.environ.get("PORT", "8080"))
 STORAGE_DIR = Path("/tmp/zubi_storage")
 MIN_FREE_DISK_MB = 800
 UPLOAD_CHUNK_LIMIT_MB = 6
-STREAM_RANGE_CAP = 16 * 1024 * 1024  # 16 MB window (kam buffering + Vercel safe)
+STREAM_RANGE_CAP = 8 * 1024 * 1024   # 8 MB sweet spot (kam reconnects + 4G/Vercel proxy timeout-proof)
 STREAM_WRITE_SIZE = 256 * 1024       # 256 KB instant live streaming chunks
-CHUNK_TIMEOUT = 20.0
-VIEWER_TTL_SEC = 45.0                # Mobile screen/fullscreen switch par joined/left spam band
+CHUNK_TIMEOUT = 25.0
+VIEWER_TTL_SEC = 45.0                # Fullscreen/tab switch par joined/left spam band
+GAME_ONLINE_TTL_SEC = 28.0           # Online badge timeout (seat reserved rehti hai!)
+GAME_SEAT_EXPIRE_SEC = 300.0         # 5 min offline ke baad hi seat doosre ko mil sakti hai
 # ==========================================
 
 bot = Client(
@@ -84,6 +86,7 @@ vercel_domain: str = VERCEL_DOMAIN
 tunnel_url: str = ""
 tunnel_proc: asyncio.subprocess.Process | None = None
 tunnel_task: asyncio.Task | None = None
+reaper_task: asyncio.Task | None = None
 
 
 # ================= MOVIE ROOM MODEL =================
@@ -95,14 +98,16 @@ class MovieRoom:
     ready_path: Path | None = None
     total_bytes: int = 0
     done_bytes: int = 0
+    duration: float = 0.0
     status: str = "uploading"
     status_text: str = "Starting..."
     created_at: float = field(default_factory=time.monotonic)
+    last_activity: float = field(default_factory=time.monotonic)
     task: asyncio.Task | None = None
     # Multi-Audio Track State
     v_codec: str = ""
     pix_fmt: str = ""
-    audio_tracks: list[dict] = field(default_factory=list)   # [{index, label, codec, channels}]
+    audio_tracks: list[dict] = field(default_factory=list)
     audio_index: int = 0
     audio_ver: int = 1
     switching_audio: bool = False
@@ -123,10 +128,23 @@ class MovieRoom:
     reactions: list[dict] = field(default_factory=list)
     react_seq: int = 0
 
+    def clamp_pos(self, pos: float) -> float:
+        if not math.isfinite(pos) or pos < 0.0:
+            return 0.0
+        if self.duration > 0.0:
+            return min(pos, self.duration)
+        return pos
+
     def live_position(self) -> float:
         if self.playing:
-            return max(0.0, self.position + (time.monotonic() - self.updated_at) * self.rate)
-        return max(0.0, self.position)
+            pos = self.position + (time.monotonic() - self.updated_at) * self.rate
+            if self.duration > 0.0 and pos >= self.duration:
+                self.position = self.duration
+                self.playing = False
+                self.updated_at = time.monotonic()
+                return self.duration
+            return self.clamp_pos(pos)
+        return self.clamp_pos(self.position)
 
     def prune_viewers(self):
         now = time.monotonic()
@@ -134,12 +152,17 @@ class MovieRoom:
         for cid in stale:
             name = self.viewers.pop(cid)["name"]
             self.add_chat("", f"{name} left the cozy room", is_sys=True)
+        # Agar room poora khaali ho gaya -> movie khud aage na bhaage, pause kar do
+        if self.playing and not self.viewers:
+            self.position = self.live_position()
+            self.playing = False
+            self.updated_at = now
 
     def viewer_objects(self) -> list[dict]:
         self.prune_viewers()
         return [
-            {"name": v["name"], "avatar": v["avatar"], "speaking": v["speaking"]}
-            for v in self.viewers.values()
+            {"cid": cid, "name": v["name"], "avatar": v["avatar"], "speaking": v["speaking"]}
+            for cid, v in self.viewers.items()
         ]
 
     def add_chat(self, name: str, text: str, avatar: str = "mimi", is_sys: bool = False):
@@ -196,7 +219,7 @@ class MovieRoom:
         }
 
 
-# ================= MULTIPLAYER GAME ROOM MODEL =================
+# ================= MULTIPLAYER GAME ROOM MODEL (FIXED SEATS + ANTI-RACE) =================
 GAME_META = {
     "ludo": ("Ludo", "🎲", 4),
     "chess": ("Chess", "♟️", 2),
@@ -233,7 +256,7 @@ def initial_game_state(gtype: str) -> dict:
             "phase": "roll",
             "turn": 0,
             "winner": None,
-            "note": "Roll 6 to bring a token out!",
+            "note": "Roll 6 to bring a pawn out!",
         }
     if gtype == "chess":
         board = [
@@ -286,33 +309,107 @@ class GameRoom:
     max_players: int
     state: dict
     created_at: float = field(default_factory=time.monotonic)
+    last_activity: float = field(default_factory=time.monotonic)
     seq: int = 1
-    players: list[dict] = field(default_factory=list)
+    seats: list[dict | None] = field(default_factory=list)
     chat: list[dict] = field(default_factory=list)
     msg_seq: int = 0
     reactions: list[dict] = field(default_factory=list)
     react_seq: int = 0
 
-    def prune_players(self):
-        now = time.monotonic()
-        self.players = [p for p in self.players if (now - p["seen"]) <= 35.0]
+    def __post_init__(self):
+        if not self.seats:
+            self.seats = [None] * self.max_players
 
-    def touch_player(self, cid: str, name: str, avatar: str) -> bool:
+    def refresh_online(self):
         now = time.monotonic()
-        for p in self.players:
-            if p["cid"] == cid:
-                p["name"] = name
-                p["avatar"] = avatar
-                p["seen"] = now
-                return False
-        if len(self.players) < self.max_players:
-            self.players.append({"cid": cid, "name": name, "avatar": avatar, "seen": now})
-            return True
-        return False
+        for i, s in enumerate(self.seats):
+            if s is None:
+                continue
+            age = now - s["seen"]
+            s["online"] = age <= GAME_ONLINE_TTL_SEC
+            # Agar game start nahi hua (seq <= 1) aur player 45s se gaya hai toh seat free kar do
+            if self.seq <= 1 and age > 45.0:
+                self.seats[i] = None
 
-    def add_chat(self, name: str, text: str, is_sys: bool = False):
+    def find_seat(self, cid: str) -> int:
+        for i, s in enumerate(self.seats):
+            if s is not None and s["cid"] == cid:
+                return i
+        return -1
+
+    def touch_player(self, cid: str, name: str, avatar: str) -> tuple[int, bool]:
+        now = time.monotonic()
+        self.last_activity = now
+        self.refresh_online()
+
+        # Already seated -> reconnect on the EXACT SAME seat (no White/Black or Ludo color swap!)
+        existing = self.find_seat(cid)
+        if existing >= 0:
+            self.seats[existing]["name"] = name
+            self.seats[existing]["avatar"] = avatar
+            self.seats[existing]["seen"] = now
+            self.seats[existing]["online"] = True
+            return existing, False
+
+        # Empty seat available
+        for i, s in enumerate(self.seats):
+            if s is None:
+                self.seats[i] = {
+                    "cid": cid,
+                    "name": name,
+                    "avatar": avatar,
+                    "seen": now,
+                    "online": True,
+                }
+                return i, True
+
+        # Agar koi seat 5+ min se offline hai toh naye player ko de do
+        for i, s in enumerate(self.seats):
+            if s is not None and (now - s["seen"]) > GAME_SEAT_EXPIRE_SEC:
+                self.seats[i] = {
+                    "cid": cid,
+                    "name": name,
+                    "avatar": avatar,
+                    "seen": now,
+                    "online": True,
+                }
+                return i, True
+
+        return -1, False
+
+    def leave_player(self, cid: str):
+        idx = self.find_seat(cid)
+        if idx >= 0 and self.seats[idx] is not None:
+            name = self.seats[idx]["name"]
+            if self.seq <= 1:
+                self.seats[idx] = None
+            else:
+                self.seats[idx]["online"] = False
+                self.seats[idx]["seen"] = time.monotonic() - GAME_ONLINE_TTL_SEC - 1.0
+            self.add_chat("", f"{name} left the table", is_sys=True)
+
+    def seated_list(self) -> list[dict]:
+        self.refresh_online()
+        out = []
+        for idx, s in enumerate(self.seats):
+            if s is not None:
+                out.append(
+                    {
+                        "seat": idx,
+                        "cid": s["cid"],
+                        "name": s["name"],
+                        "avatar": s["avatar"],
+                        "online": s["online"],
+                    }
+                )
+        return out
+
+    def add_chat(self, name: str, text: str, avatar: str = "mimi", is_sys: bool = False):
         self.msg_seq += 1
-        self.chat.append({"id": self.msg_seq, "name": name, "text": text, "sys": is_sys})
+        self.chat.append(
+            {"id": self.msg_seq, "name": name, "avatar": avatar, "text": text, "sys": is_sys}
+        )
         if len(self.chat) > 60:
             del self.chat[:-60]
 
@@ -323,15 +420,16 @@ class GameRoom:
             del self.reactions[:-40]
 
     def summary(self) -> dict:
-        self.prune_players()
+        plist = self.seated_list()
+        online_cnt = sum(1 for p in plist if p["online"])
         return {
             "game_id": self.game_id,
             "type": self.gtype,
             "title": self.title,
             "emoji": self.emoji,
             "max_players": self.max_players,
-            "players": len(self.players),
-            "player_names": [p["name"] for p in self.players],
+            "players": online_cnt if online_cnt else len(plist),
+            "player_names": [p["name"] for p in plist],
         }
 
 
@@ -442,16 +540,36 @@ async def ensure_disk_space(needed_bytes: int, keep_room_id: str | None = None):
     min_free = (MIN_FREE_DISK_MB * 1024 * 1024) + max(0, needed_bytes)
     if free_disk_bytes() >= min_free:
         return
+    now = time.monotonic()
     for rid in list(rooms.keys()):
         if free_disk_bytes() >= min_free:
             break
         if rid == keep_room_id:
             continue
         r = rooms.get(rid)
-        if r:
+        if not r:
+            continue
+        r.prune_viewers()
+        abandoned_upload = r.status == "uploading" and (now - r.last_activity) > 900.0
+        if (len(r.viewers) == 0 and r.status in ("ready", "error")) or abandoned_upload:
+            await delete_room(rid)
+
+
+async def cleanup_reaper_loop():
+    """Adhoore uploads (25 min+) aur 2 ghante se khaali game rooms ko background me saaf karta hai."""
+    while not stop_event.is_set():
+        await asyncio.sleep(300.0)
+        now = time.monotonic()
+        for rid, r in list(rooms.items()):
             r.prune_viewers()
-            if len(r.viewers) == 0 and r.status in ("ready", "error"):
+            if r.status == "uploading" and (now - r.last_activity) > 1500.0:
+                print(f"[REAPER] Removing abandoned upload {rid}")
                 await delete_room(rid)
+        for gid, g in list(game_rooms.items()):
+            g.refresh_online()
+            has_online = any(s and s["online"] for s in g.seats)
+            if not has_online and (now - g.last_activity) > 7200.0:
+                game_rooms.pop(gid, None)
 
 
 async def trigger_action_stop(delay: float = 1.2):
@@ -522,7 +640,7 @@ LANG_MAP = {
 
 async def probe_media_info(path: Path) -> dict:
     proc = await asyncio.create_subprocess_exec(
-        "ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", str(path),
+        "ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", str(path),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     try:
@@ -530,15 +648,23 @@ async def probe_media_info(path: Path) -> dict:
     except asyncio.TimeoutError:
         with suppress(ProcessLookupError):
             proc.kill()
-        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
+        return {"v_codec": "", "pix_fmt": "", "duration": 0.0, "audio_tracks": []}
     if proc.returncode != 0 or not stdout:
-        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
+        return {"v_codec": "", "pix_fmt": "", "duration": 0.0, "audio_tracks": []}
     try:
         data = json.loads(stdout.decode("utf-8", errors="ignore"))
     except json.JSONDecodeError:
-        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
+        return {"v_codec": "", "pix_fmt": "", "duration": 0.0, "audio_tracks": []}
 
     streams = data.get("streams", [])
+    fmt = data.get("format") or {}
+    dur = 0.0
+    if fmt.get("duration"):
+        with suppress(ValueError, TypeError):
+            d_val = float(fmt["duration"])
+            if math.isfinite(d_val) and d_val > 0:
+                dur = d_val
+
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
     a_streams = [s for s in streams if s.get("codec_type") == "audio"]
 
@@ -561,21 +687,17 @@ async def probe_media_info(path: Path) -> dict:
         else:
             base_lbl = f"Track {idx + 1}"
 
-        label = f"{base_lbl} ({ch_lbl})"
-        tracks.append({"index": idx, "label": label, "codec": codec, "channels": ch})
+        tracks.append({"index": idx, "label": f"{base_lbl} ({ch_lbl})", "codec": codec, "channels": ch})
 
     return {
         "v_codec": (v or {}).get("codec_name", ""),
         "pix_fmt": (v or {}).get("pix_fmt", ""),
+        "duration": dur,
         "audio_tracks": tracks,
     }
 
 
 async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
-    """
-    Selected audio track (track_idx) ke saath browser-safe stereo AAC + faststart MP4 banata hai.
-    Timestamp glitches (+genpts) aur 5.1 stall issues bhi fix karta hai.
-    """
     existing = room.track_paths.get(track_idx)
     if existing and existing.exists():
         return existing
@@ -583,7 +705,7 @@ async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
     if not room.raw_path.exists():
         if room.ready_path and room.ready_path.exists():
             return room.ready_path
-        raise FileNotFoundError("Original multi-audio source file disk par nahi hai.")
+        raise FileNotFoundError("Original source file disk par nahi hai.")
 
     ext = room.raw_path.suffix.lower()
     is_h264 = room.v_codec == "h264" and room.pix_fmt in ("yuv420p", "yuvj420p", "")
@@ -592,7 +714,6 @@ async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
     a_ch = int(track_meta.get("channels") or 2)
     is_stereo_ok = a_codec in ("aac", "mp3", "") and a_ch <= 2
 
-    # Single-track direct browser-ready MP4 -> zero conversion
     if len(room.audio_tracks) <= 1 and ext in (".mp4", ".m4v") and is_h264 and is_stereo_ok:
         room.track_paths[track_idx] = room.raw_path
         return room.raw_path
@@ -670,6 +791,7 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         info = await probe_media_info(room.raw_path)
         room.v_codec = info["v_codec"]
         room.pix_fmt = info["pix_fmt"]
+        room.duration = info["duration"]
         room.audio_tracks = info["audio_tracks"]
         room.audio_index = 0
 
@@ -685,8 +807,8 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
             room.ready_path = out_path
             room.total_bytes = out_path.stat().st_size
             room.done_bytes = room.total_bytes
+            room.last_activity = time.monotonic()
 
-            # Single-audio movie par raw file hata kar SSD bachao; multi-audio par raw rakho taaki audio switch ho sake!
             if track_cnt <= 1 and out_path != room.raw_path:
                 with suppress(FileNotFoundError, OSError):
                     room.raw_path.unlink()
@@ -721,11 +843,22 @@ async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host
 
     async with room.audio_lock:
         room.switching_audio = True
+        saved_pos = room.live_position()
+        was_playing = room.playing
+        room.position = saved_pos
+        room.updated_at = time.monotonic()
         try:
             out_path = await build_track_mp4(room, target_idx)
             room.audio_index = target_idx
             room.ready_path = out_path
             room.audio_ver += 1
+            room.position = saved_pos
+            room.playing = was_playing
+            room.updated_at = time.monotonic()
+            room.seq += 1
+            room.last_action = "audio"
+            room.last_actor = actor
+            room.last_sender = ""
             room.add_chat("", f"🔊 {actor} switched audio to {room.current_audio_label()}", is_sys=True)
             return True, room.current_audio_label()
         except Exception as exc:
@@ -734,44 +867,59 @@ async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host
             room.switching_audio = False
 
 
-# ================= BACKGROUND DOWNLOADERS =================
+# ================= BACKGROUND DOWNLOADERS (FLOODWAIT SAFE) =================
 async def download_tg_to_storage(room: MovieRoom, target_msg: Message, notify_msg: Message | None):
     try:
         room.status = "downloading"
         room.status_text = "Downloading..."
         written, t0, last_edit = 0, time.monotonic(), time.monotonic()
+        chunk_offset = 0
         with open(room.raw_path, "wb") as f:
-            gen = bot.stream_media(target_msg)
-            ait = gen.__aiter__()
-            try:
-                while True:
-                    try:
-                        chunk = await asyncio.wait_for(ait.__anext__(), timeout=CHUNK_TIMEOUT)
-                    except StopAsyncIteration:
-                        break
-                    if not chunk:
-                        break
-                    await asyncio.to_thread(f.write, chunk)
-                    written += len(chunk)
-                    room.done_bytes = written
-                    now = time.monotonic()
-                    if now - last_edit >= 3.0:
-                        last_edit = now
-                        spd = written / max(1.0, now - t0) / (1024 * 1024)
-                        room.status_text = f"Downloading {room.progress_pct():.0f}% ({spd:.1f} MB/s)"
-                        if notify_msg:
-                            with suppress(Exception):
-                                await notify_msg.edit(
-                                    "<b>🎀 sᴀᴠɪɴɢ ᴛᴏ ᴢᴜʙɪ sᴛᴏʀᴀɢᴇ...</b>\n"
-                                    f"<blockquote>"
-                                    f"<b>◈ Movie :</b> <code>{html.escape(room.title)}</code>\n"
-                                    f"<b>◈ Progress :</b> <code>{room.progress_pct():.1f}% ({format_size(written)} / {format_size(room.total_bytes)})</code>\n"
-                                    f"<b>◈ Speed :</b> <code>{spd:.1f} MB/s</code>"
-                                    f"</blockquote>"
-                                )
-            finally:
-                with suppress(Exception):
-                    await ait.aclose()
+            while True:
+                gen = bot.stream_media(target_msg, offset=chunk_offset)
+                ait = gen.__aiter__()
+                finished = False
+                try:
+                    while True:
+                        try:
+                            chunk = await asyncio.wait_for(ait.__anext__(), timeout=CHUNK_TIMEOUT)
+                        except StopAsyncIteration:
+                            finished = True
+                            break
+                        if not chunk:
+                            finished = True
+                            break
+                        await asyncio.to_thread(f.write, chunk)
+                        written += len(chunk)
+                        chunk_offset += 1
+                        room.done_bytes = written
+                        room.last_activity = time.monotonic()
+
+                        now = time.monotonic()
+                        if now - last_edit >= 3.0:
+                            last_edit = now
+                            spd = written / max(1.0, now - t0) / (1024 * 1024)
+                            room.status_text = f"Downloading {room.progress_pct():.0f}% ({spd:.1f} MB/s)"
+                            if notify_msg:
+                                with suppress(Exception):
+                                    await notify_msg.edit(
+                                        "<b>🎀 sᴀᴠɪɴɢ ᴛᴏ ᴢᴜʙɪ sᴛᴏʀᴀɢᴇ...</b>\n"
+                                        f"<blockquote>"
+                                        f"<b>◈ Movie :</b> <code>{html.escape(room.title)}</code>\n"
+                                        f"<b>◈ Progress :</b> <code>{room.progress_pct():.1f}% ({format_size(written)} / {format_size(room.total_bytes)})</code>\n"
+                                        f"<b>◈ Speed :</b> <code>{spd:.1f} MB/s</code>"
+                                        f"</blockquote>"
+                                    )
+                except FloodWait as fw:
+                    wait_s = min(int(fw.value) + 1, 20)
+                    room.status_text = f"TG rate limit, resuming in {wait_s}s..."
+                    await asyncio.sleep(wait_s)
+                    continue
+                finally:
+                    with suppress(Exception):
+                        await ait.aclose()
+                if finished:
+                    break
         await optimize_for_browser(room, notify_msg=notify_msg)
     except asyncio.CancelledError:
         raise
@@ -805,6 +953,7 @@ async def download_http_to_storage(room: MovieRoom, url: str, notify_msg: Messag
                         await asyncio.to_thread(f.write, chunk)
                         written += len(chunk)
                         room.done_bytes = written
+                        room.last_activity = time.monotonic()
                         now = time.monotonic()
                         if now - last_edit >= 2.0:
                             last_edit = now
@@ -854,9 +1003,16 @@ async def start_tunnel_manager():
                     if m:
                         new_url = m.group(0)
                         if new_url != tunnel_url:
+                            was_existing = bool(tunnel_url)
                             tunnel_url = new_url
                             print(f"[TUNNEL] Zubi Backend: {tunnel_url}")
                             await push_vercel_rewrite(tunnel_url)
+                            if was_existing and OWNER_ID and bot.is_connected:
+                                with suppress(Exception):
+                                    await bot.send_message(
+                                        OWNER_ID,
+                                        f"<b>🔄 ᴛᴜɴɴᴇʟ ʀᴇᴄᴏɴɴᴇᴄᴛᴇᴅ</b>\n<blockquote><code>{html.escape(tunnel_url)}</code>\n<code>vercel.json auto-updated (10s me live)</code></blockquote>",
+                                    )
                         ready_event.set()
             except asyncio.CancelledError:
                 with suppress(ProcessLookupError):
@@ -871,131 +1027,6 @@ async def start_tunnel_manager():
     tunnel_task = asyncio.create_task(_run_tunnel())
     with suppress(asyncio.TimeoutError):
         await asyncio.wait_for(ready_event.wait(), timeout=25.0)
-
-
-# ================= AUTO-INJECTED AUDIO SWITCHER + UNSTICK SCRIPT FOR PLAYER =================
-PLAYER_AUDIO_ADDON = r"""
-<script>
-(() => {
-  const ROOM_ID = "__ROOM_ID__";
-  const video = document.getElementById("player");
-  const topBtns = document.querySelector(".top-btns");
-  const toastEl = document.getElementById("toast");
-  if (!video || !topBtns) return;
-
-  let curAudioVer = 0;
-  let curAudioIdx = 0;
-  let audioSel = null;
-  let switching = false;
-
-  function showMsg(txt) {
-    if (!toastEl) return;
-    toastEl.textContent = txt;
-    toastEl.classList.add("show");
-    setTimeout(() => toastEl.classList.remove("show"), 2600);
-  }
-
-  function applyTrackReload(newIdx, label) {
-    const t = video.currentTime || 0;
-    const wasPlaying = !video.paused;
-    curAudioIdx = newIdx;
-    if (audioSel) audioSel.value = String(newIdx);
-    video.src = `/media/${ROOM_ID}?a=${newIdx}&v=${curAudioVer}`;
-    video.addEventListener("loadedmetadata", () => {
-      try { video.currentTime = t; } catch (_) {}
-      if (wasPlaying) video.play().catch(() => {});
-      showMsg(`🔊 Audio: ${label}`);
-    }, { once: true });
-    video.load();
-  }
-
-  async function refreshAudioInfo(isInit = false) {
-    try {
-      const res = await fetch(`/api/audio/${ROOM_ID}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const d = await res.json();
-      const tracks = d.tracks || [];
-
-      if (tracks.length > 1 && !audioSel) {
-        audioSel = document.createElement("select");
-        audioSel.title = "Change Audio Track";
-        audioSel.style.cssText =
-          "height:33px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;" +
-          "font-family:inherit;background:var(--surface);color:var(--text);" +
-          "border:1.5px solid var(--border-strong);outline:none;cursor:pointer;max-width:148px;";
-        tracks.forEach((tr) => {
-          const opt = document.createElement("option");
-          opt.value = String(tr.index);
-          opt.textContent = "🔊 " + tr.label;
-          audioSel.appendChild(opt);
-        });
-        audioSel.value = String(d.audio_index || 0);
-        audioSel.addEventListener("change", async () => {
-          if (switching) return;
-          const idx = Number(audioSel.value);
-          switching = true;
-          audioSel.disabled = true;
-          showMsg("🔊 Switching audio track (5-12s)...");
-          try {
-            const name = localStorage.getItem("zubi_name") || "Bestie";
-            const r = await fetch(`/api/audio/${ROOM_ID}`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ index: idx, actor: name }),
-            });
-            const out = await r.json();
-            if (r.ok && out.ok) {
-              curAudioVer = out.audio_ver;
-              applyTrackReload(out.audio_index, out.label);
-            } else {
-              showMsg(out.error || "Audio switch failed");
-              audioSel.value = String(curAudioIdx);
-            }
-          } catch (_) {
-            showMsg("Audio switch error");
-            audioSel.value = String(curAudioIdx);
-          } finally {
-            switching = false;
-            audioSel.disabled = false;
-          }
-        });
-        topBtns.prepend(audioSel);
-      }
-
-      if (isInit) {
-        curAudioVer = d.audio_ver || 1;
-        curAudioIdx = d.audio_index || 0;
-        if (audioSel) audioSel.value = String(curAudioIdx);
-      } else if (!switching && d.audio_ver && d.audio_ver > curAudioVer) {
-        curAudioVer = d.audio_ver;
-        applyTrackReload(d.audio_index || 0, d.label || "Audio");
-      }
-    } catch (_) {}
-  }
-
-  refreshAudioInfo(true);
-  setInterval(() => refreshAudioInfo(false), 3500);
-
-  // Auto-Unstick Watchdog (corrupt frame par 7s freeze -> +2s nudge)
-  let lastT = -1, stuck = 0;
-  setInterval(() => {
-    if (video.paused || video.seeking) { stuck = 0; lastT = video.currentTime; return; }
-    if (Math.abs(video.currentTime - lastT) < 0.05) {
-      stuck += 1;
-      if (stuck >= 7 && video.readyState >= 2) {
-        stuck = 0;
-        try { video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 2.0); } catch (_) {}
-        video.play().catch(() => {});
-        showMsg("Skipped stuck frame (+2s)");
-      }
-    } else {
-      stuck = 0;
-      lastT = video.currentTime;
-    }
-  }, 1000);
-})();
-</script>
-"""
 
 
 # ================= WEB & API HANDLERS (MOVIES + AUDIO + GAMES) =================
@@ -1037,7 +1068,10 @@ async def api_list_games(_request: web.Request):
 
 
 async def api_create_game(request: web.Request):
-    data = await request.json()
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
     gtype = str(data.get("type") or "ludo").strip().lower()
     gr = create_game_room(gtype)
     return web.json_response({"game_id": gr.game_id, "type": gr.gtype})
@@ -1051,12 +1085,12 @@ async def api_delete_game(request: web.Request):
     return web.Response(status=404, text="Game not found")
 
 
-def _game_payload(gr: GameRoom, since_msg: int = 0, since_react: int = 0) -> dict:
-    gr.prune_players()
+def _game_payload(gr: GameRoom, since_msg: int = 0, since_react: int = 0, stale: bool = False) -> dict:
     return {
         "seq": gr.seq,
+        "stale": stale,
         "state": gr.state,
-        "players": [{"cid": p["cid"], "name": p["name"], "avatar": p["avatar"]} for p in gr.players],
+        "players": gr.seated_list(),
         "messages": [m for m in gr.chat if m["id"] > since_msg],
         "reactions": [r for r in gr.reactions if r["id"] > since_react],
     }
@@ -1102,32 +1136,52 @@ async def api_game_sync_post(request: web.Request):
     since_msg = int(data.get("since") or 0)
     since_react = int(data.get("since_react") or 0)
 
+    if action == "leave":
+        if cid:
+            gr.leave_player(cid)
+        return web.json_response({"ok": True})
+
+    seat_idx = -1
     if cid:
-        added = gr.touch_player(cid, name, avatar)
+        seat_idx, added = gr.touch_player(cid, name, avatar)
         if action == "join" and added:
             gr.add_chat("", f"{name} joined the table 🎀", is_sys=True)
 
+    stale = False
     if action == "state" and isinstance(data.get("state"), dict):
-        gr.state = data["state"]
-        gr.seq += 1
+        # Spectator ya stale move overwrite roko!
+        base_seq = data.get("base_seq")
+        if seat_idx < 0:
+            stale = True
+        elif base_seq is not None and int(base_seq) != gr.seq:
+            stale = True
+        else:
+            gr.state = data["state"]
+            gr.seq += 1
     elif action == "reset":
-        old_scores = gr.state.get("scores") if isinstance(gr.state, dict) else None
-        gr.state = initial_game_state(gr.gtype)
-        if old_scores and "scores" in gr.state:
-            gr.state["scores"] = old_scores
-        gr.seq += 1
-        gr.add_chat("", f"{name} started a rematch ✨", is_sys=True)
+        if seat_idx >= 0:
+            old_scores = gr.state.get("scores") if isinstance(gr.state, dict) else None
+            gr.state = initial_game_state(gr.gtype)
+            if old_scores and "scores" in gr.state:
+                gr.state["scores"] = old_scores
+            # Rematch par 2+ min se offline seats clean kar do
+            now = time.monotonic()
+            for i, s in enumerate(gr.seats):
+                if s is not None and (now - s["seen"]) > 120.0:
+                    gr.seats[i] = None
+            gr.seq += 1
+            gr.add_chat("", f"{name} started a rematch ✨", is_sys=True)
     elif action == "chat":
         txt = str(data.get("text") or "").strip()[:200]
         if txt:
-            gr.add_chat(name, txt, is_sys=False)
+            gr.add_chat(name, txt, avatar=avatar, is_sys=False)
     elif action == "react":
         stk = str(data.get("sticker") or "").strip()[:16]
         if stk:
             gr.add_reaction(stk, cid)
 
     return web.json_response(
-        _game_payload(gr, since_msg, since_react), headers={"Cache-Control": "no-store"}
+        _game_payload(gr, since_msg, since_react, stale=stale), headers={"Cache-Control": "no-store"}
     )
 
 
@@ -1167,6 +1221,9 @@ async def api_audio_post(request: web.Request):
             "audio_index": room.audio_index,
             "audio_ver": room.audio_ver,
             "label": msg,
+            "seq": room.seq,
+            "position": round(room.live_position(), 3),
+            "playing": room.playing,
         }
     )
 
@@ -1184,7 +1241,10 @@ async def api_delete_room(request: web.Request):
 
 
 async def api_upload_init(request: web.Request):
-    data = await request.json()
+    try:
+        data = await request.json()
+    except Exception:
+        return web.Response(status=400, text="Invalid JSON")
     filename = str(data.get("filename") or "movie.mp4").strip()
     size = int(data.get("size") or 0)
     if size <= 0:
@@ -1229,13 +1289,17 @@ async def api_upload_chunk(request: web.Request):
         offset = int(request.query.get("offset", "0"))
     except ValueError:
         return web.Response(status=400, text="Invalid offset")
+    if offset < 0 or offset > room.total_bytes:
+        return web.Response(status=400, text="Offset out of bounds")
+
     cur_off = offset
     async for part in request.content.iter_chunked(512 * 1024):
         if not part:
             continue
         await asyncio.to_thread(_pwrite_chunk_sync, room.raw_path, cur_off, part)
         cur_off += len(part)
-        room.done_bytes = max(room.done_bytes, cur_off)
+        room.done_bytes = max(room.done_bytes, min(cur_off, room.total_bytes))
+    room.last_activity = time.monotonic()
     room.status_text = f"Uploading {room.progress_pct():.0f}%"
     return web.json_response({"ok": True, "done": room.done_bytes})
 
@@ -1244,15 +1308,21 @@ async def api_upload_finish(request: web.Request):
     room = rooms.get(request.match_info["room_id"])
     if not room:
         return web.Response(status=404, text="Room not found")
+    if room.status != "uploading":
+        return web.json_response({"ok": True, "room_id": room.room_id})
     room.done_bytes = room.total_bytes
     room.status = "optimizing"
     room.status_text = "Optimizing..."
+    room.last_activity = time.monotonic()
     room.task = asyncio.create_task(optimize_for_browser(room))
     return web.json_response({"ok": True, "room_id": room.room_id})
 
 
 async def api_import_url(request: web.Request):
-    data = await request.json()
+    try:
+        data = await request.json()
+    except Exception:
+        return web.Response(status=400, text="Invalid JSON")
     raw_url = str(data.get("url") or "").strip()
     if not raw_url.startswith(("http://", "https://")):
         return web.Response(status=400, text="Valid http/https URL required")
@@ -1296,13 +1366,10 @@ async def room_page_handler(request: web.Request):
         )
     p = room.playable_path()
     size_str = format_size(p.stat().st_size if p and p.exists() else room.total_bytes)
-    addon = PLAYER_AUDIO_ADDON.replace("__ROOM_ID__", html.escape(room.room_id))
     page = (
-        PLAYER_HTML.replace('preload="metadata"', 'preload="auto"')
-        .replace("__TITLE__", html.escape(room.title))
+        PLAYER_HTML.replace("__TITLE__", html.escape(room.title))
         .replace("__SIZE__", html.escape(size_str))
         .replace("__ROOM_ID__", html.escape(room.room_id))
-        .replace("</body>", addon + "\n</body>")
     )
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -1337,30 +1404,39 @@ async def media_file_handler(request: web.Request):
         )
 
     range_header = request.headers.get("Range")
-    start = 0
-    end = min(file_size - 1, STREAM_RANGE_CAP - 1)
-    if range_header:
+    if not range_header:
+        resp = web.StreamResponse(
+            status=200,
+            headers={
+                "Content-Type": mime,
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(file_size),
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
+        start, total_len = 0, file_size
+    else:
         m = re.match(r"bytes=(\d+)-(\d*)", range_header)
-        if m:
-            start = int(m.group(1))
-            req_end = min(int(m.group(2)), file_size - 1) if m.group(2) else (file_size - 1)
-            if start >= file_size or start > req_end:
-                return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
-            end = min(req_end, start + STREAM_RANGE_CAP - 1)
+        if not m:
+            return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
+        start = int(m.group(1))
+        req_end = min(int(m.group(2)), file_size - 1) if m.group(2) else (file_size - 1)
+        if start >= file_size or start > req_end:
+            return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
+        end = min(req_end, start + STREAM_RANGE_CAP - 1)
+        total_len = end - start + 1
+        resp = web.StreamResponse(
+            status=206,
+            headers={
+                "Content-Type": mime,
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(total_len),
+                "Cache-Control": "public, max-age=3600",
+            },
+        )
 
-    total_len = end - start + 1
-    resp = web.StreamResponse(
-        status=206,
-        headers={
-            "Content-Type": mime,
-            "Accept-Ranges": "bytes",
-            "Content-Range": f"bytes {start}-{end}/{file_size}",
-            "Content-Length": str(total_len),
-            "Cache-Control": "public, max-age=3600",
-        },
-    )
     await resp.prepare(request)
-
     fd = os.open(path, os.O_RDONLY)
     try:
         cur = start
@@ -1373,7 +1449,8 @@ async def media_file_handler(request: web.Request):
             await resp.write(chunk)
             cur += len(chunk)
             remaining -= len(chunk)
-    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError, OSError):
+    except Exception:
+        # Rapid browser seeking aborts previous HTTP streams cleanly
         pass
     finally:
         with suppress(OSError):
@@ -1385,6 +1462,7 @@ def _room_sync_payload(room: MovieRoom, since_msg: int = 0, since_react: int = 0
     return {
         "playing": room.playing,
         "position": round(room.live_position(), 3),
+        "duration": round(room.duration, 2),
         "rate": room.rate,
         "seq": room.seq,
         "last_action": room.last_action,
@@ -1392,6 +1470,9 @@ def _room_sync_payload(room: MovieRoom, since_msg: int = 0, since_react: int = 0
         "last_sender": room.last_sender,
         "audio_index": room.audio_index,
         "audio_ver": room.audio_ver,
+        "audio_label": room.current_audio_label(),
+        "switching_audio": room.switching_audio,
+        "audio_tracks": [{"index": t["index"], "label": t["label"]} for t in room.audio_tracks],
         "viewers": room.viewer_objects(),
         "messages": [m for m in room.chat_history if m["id"] > since_msg],
         "reactions": [r for r in room.reactions if r["id"] > since_react],
@@ -1416,6 +1497,7 @@ async def api_sync_get(request: web.Request):
         since_react = 0
     if cid:
         room.viewers[cid] = {"name": name, "avatar": avatar, "speaking": speaking, "seen": time.monotonic()}
+        room.last_activity = time.monotonic()
     return web.json_response(
         _room_sync_payload(room, since_msg, since_react), headers={"Cache-Control": "no-store"}
     )
@@ -1442,17 +1524,25 @@ async def api_sync_post(request: web.Request):
         if cid in room.viewers:
             left = room.viewers.pop(cid)["name"]
             room.add_chat("", f"{left} left the cozy room", is_sys=True)
+            if room.playing and not room.viewers:
+                room.position = room.live_position()
+                room.playing = False
+                room.updated_at = time.monotonic()
         return web.json_response({"ok": True})
 
     if cid:
         was_here = cid in room.viewers
         room.viewers[cid] = {"name": name, "avatar": avatar, "speaking": speaking, "seen": time.monotonic()}
+        room.last_activity = time.monotonic()
         if action == "join" and not was_here:
             room.add_chat("", f"{name} joined the cozy room 🎀", is_sys=True)
 
     if action in ("play", "pause", "seek"):
-        pos = max(0.0, float(data.get("position", room.live_position())))
-        room.position = pos
+        try:
+            raw_pos = float(data.get("position", room.live_position()))
+        except (ValueError, TypeError):
+            raw_pos = room.live_position()
+        room.position = room.clamp_pos(raw_pos)
         room.updated_at = time.monotonic()
         if action == "play":
             room.playing = True
@@ -1514,7 +1604,7 @@ def build_main_menu_kb() -> InlineKeyboardMarkup:
 def render_main_menu_text() -> str:
     base = get_public_base()
     m_viewers = sum(len(r.viewer_objects()) for r in rooms.values())
-    g_players = sum(len(g.players) for g in game_rooms.values())
+    g_players = sum(sum(1 for p in g.seated_list() if p["online"]) for g in game_rooms.values())
     return (
         "<b>🎀 ᴢᴜʙɪ • ᴄᴏᴢʏ ᴍᴏᴠɪᴇ &amp; ɢᴀᴍᴇs ᴘᴀɴᴇʟ</b>\n"
         f"<blockquote>"
@@ -1527,9 +1617,51 @@ def render_main_menu_text() -> str:
     )
 
 
+def render_rooms_panel() -> tuple[str, InlineKeyboardMarkup]:
+    base = get_public_base()
+    if not rooms:
+        text = "<b>🎬 ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi movie saved nahi hai.\nDM me movie forward karo ya website se upload karo!</code></blockquote>"
+        return text, InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Back", callback_data="zb_home")]])
+    lines, rows = [], []
+    for idx, r in enumerate(rooms.values(), 1):
+        link = f"{base}/room/{r.room_id}"
+        aud = f" • 🔊 {r.current_audio_label()}" if len(r.audio_tracks) > 1 else ""
+        lines.append(f"<b>{idx}.</b> <code>{html.escape(r.title[:30])}</code> [{r.status_text}{aud}]\n   └ <code>{link}</code>")
+        row = []
+        if base.startswith("https://"):
+            row.append(InlineKeyboardButton(f"▶ Open #{idx}", url=link))
+        if len(r.audio_tracks) > 1:
+            row.append(InlineKeyboardButton(f"🔊 Audio #{idx}", callback_data=f"zb_aud_{r.room_id}"))
+        row.append(InlineKeyboardButton(f"🗑 #{idx}", callback_data=f"zb_delm_{r.room_id}"))
+        rows.append(row)
+    rows.append([InlineKeyboardButton("↻ Refresh", callback_data="zb_rooms"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")])
+    return "<b>🎬 ᴀᴄᴛɪᴠᴇ ᴢᴜʙɪ ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>", InlineKeyboardMarkup(rows)
+
+
+def render_games_panel() -> tuple[str, InlineKeyboardMarkup]:
+    base = get_public_base()
+    if not game_rooms:
+        text = "<b>🕹 ᴀᴄᴛɪᴠᴇ ɢᴀᴍᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi active game room nahi hai.</code></blockquote>"
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]
+        )
+        return text, kb
+    lines, rows = [], []
+    for idx, g in enumerate(game_rooms.values(), 1):
+        plist = g.seated_list()
+        link = f"{base}/game/{g.game_id}"
+        lines.append(f"<b>{idx}.</b> {g.emoji} <code>{g.title}</code> ({len(plist)}/{g.max_players})\n   └ <code>{link}</code>")
+        r = []
+        if base.startswith("https://"):
+            r.append(InlineKeyboardButton(f"▶ Play #{idx}", url=link))
+        r.append(InlineKeyboardButton(f"🗑 Del #{idx}", callback_data=f"zb_delg_{g.game_id}"))
+        rows.append(r)
+    rows.append([InlineKeyboardButton("↻ Refresh", callback_data="zb_games"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")])
+    return "<b>🕹 ᴀᴄᴛɪᴠᴇ ɢᴀᴍᴇ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>", InlineKeyboardMarkup(rows)
+
+
 def build_audio_menu(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
-    lines = []
-    rows = []
+    lines, rows = [], []
     for t in room.audio_tracks:
         mark = "✅ " if t["index"] == room.audio_index else ""
         lines.append(f"<b>{t['index'] + 1}.</b> <code>{mark}{html.escape(t['label'])}</code>")
@@ -1544,10 +1676,7 @@ def build_audio_menu(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
     if not lines:
         lines.append("<code>Is movie me sirf 1 default audio track hai.</code>")
     rows.append(
-        [
-            InlineKeyboardButton("◀️ Movie Rooms", callback_data="zb_rooms"),
-            InlineKeyboardButton("📋 Panel", callback_data="zb_home"),
-        ]
+        [InlineKeyboardButton("◀️ Movie Rooms", callback_data="zb_rooms"), InlineKeyboardButton("📋 Panel", callback_data="zb_home")]
     )
     text = (
         f"<b>🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋs • {html.escape(room.title[:32])}</b>\n"
@@ -1615,7 +1744,6 @@ async def start_command(_, message: Message):
 async def audio_command(_, message: Message):
     if not rooms:
         return await message.reply("<blockquote><code>Abhi Zubi me koi saved movie nahi hai.</code></blockquote>")
-    # Latest saved movie pick karo (ya /audio <track_number>)
     room = next(reversed(rooms.values()))
     if len(message.command) >= 2 and message.command[1].isdigit():
         pick = int(message.command[1]) - 1
@@ -1635,18 +1763,9 @@ async def audio_command(_, message: Message):
 async def games_command(_, message: Message):
     kb = InlineKeyboardMarkup(
         [
-            [
-                InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"),
-                InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess"),
-            ],
-            [
-                InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"),
-                InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes"),
-            ],
-            [
-                InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"),
-                InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt"),
-            ],
+            [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
+            [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
+            [InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"), InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt")],
             [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
         ]
     )
@@ -1812,32 +1931,13 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         return await query.answer()
 
     if data == "zb_rooms":
-        if not rooms:
-            text = "<b>🎬 ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi movie saved nahi hai.\nDM me movie forward karo ya website se upload karo!</code></blockquote>"
-            kb = InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Back", callback_data="zb_home")]])
-        else:
-            lines, rows = [], []
-            for idx, r in enumerate(rooms.values(), 1):
-                link = f"{base}/room/{r.room_id}"
-                aud = f" • 🔊 {r.current_audio_label()}" if len(r.audio_tracks) > 1 else ""
-                lines.append(f"<b>{idx}.</b> <code>{html.escape(r.title[:30])}</code> [{r.status_text}{aud}]\n   └ <code>{link}</code>")
-                row = []
-                if base.startswith("https://"):
-                    row.append(InlineKeyboardButton(f"▶ Open #{idx}", url=link))
-                if len(r.audio_tracks) > 1:
-                    row.append(InlineKeyboardButton(f"🔊 Audio #{idx}", callback_data=f"zb_aud_{r.room_id}"))
-                row.append(InlineKeyboardButton(f"🗑 #{idx}", callback_data=f"zb_delm_{r.room_id}"))
-                rows.append(row)
-            rows.append([InlineKeyboardButton("↻ Refresh", callback_data="zb_rooms"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")])
-            text = "<b>🎬 ᴀᴄᴛɪᴠᴇ ᴢᴜʙɪ ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
-            kb = InlineKeyboardMarkup(rows)
+        text, kb = render_rooms_panel()
         with suppress(MessageNotModified):
             await query.message.edit_text(text, reply_markup=kb)
         return await query.answer()
 
     if data.startswith("zb_aud_"):
-        rid = data[7:]
-        room = rooms.get(rid)
+        room = rooms.get(data[7:])
         if not room:
             return await query.answer("Movie room nahi mila.", show_alert=True)
         text, kb = build_audio_menu(room)
@@ -1870,24 +1970,17 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             return await query.answer("Sirf Owner delete kar sakta hai.", show_alert=True)
         await delete_room(data[8:])
         await query.answer("Movie deleted")
-        query.data = "zb_rooms"
-        return await zubi_panel_callbacks(_, query)
+        text, kb = render_rooms_panel()
+        with suppress(MessageNotModified):
+            await query.message.edit_text(text, reply_markup=kb)
+        return
 
     if data == "zb_newgame":
         kb = InlineKeyboardMarkup(
             [
-                [
-                    InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"),
-                    InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess"),
-                ],
-                [
-                    InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"),
-                    InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes"),
-                ],
-                [
-                    InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"),
-                    InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt"),
-                ],
+                [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
+                [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
+                [InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"), InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt")],
                 [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
             ]
         )
@@ -1899,8 +1992,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         return await query.answer()
 
     if data.startswith("zb_mk_"):
-        gtype = data[6:]
-        gr = create_game_room(gtype)
+        gr = create_game_room(data[6:])
         link = f"{base}/game/{gr.game_id}"
         text = (
             f"<b>{gr.emoji} {gr.title.upper()} ʀᴏᴏᴍ ʀᴇᴀᴅʏ</b>\n"
@@ -1920,25 +2012,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         return await query.answer(f"{gr.title} room created!")
 
     if data == "zb_games":
-        if not game_rooms:
-            text = "<b>🕹 ᴀᴄᴛɪᴠᴇ ɢᴀᴍᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi active game room nahi hai.</code></blockquote>"
-            kb = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]
-            )
-        else:
-            lines, rows = [], []
-            for idx, g in enumerate(game_rooms.values(), 1):
-                g.prune_players()
-                link = f"{base}/game/{g.game_id}"
-                lines.append(f"<b>{idx}.</b> {g.emoji} <code>{g.title}</code> ({len(g.players)}/{g.max_players})\n   └ <code>{link}</code>")
-                r = []
-                if base.startswith("https://"):
-                    r.append(InlineKeyboardButton(f"▶ Play #{idx}", url=link))
-                r.append(InlineKeyboardButton(f"🗑 Del #{idx}", callback_data=f"zb_delg_{g.game_id}"))
-                rows.append(r)
-            rows.append([InlineKeyboardButton("↻ Refresh", callback_data="zb_games"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")])
-            text = "<b>🕹 ᴀᴄᴛɪᴠᴇ ɢᴀᴍᴇ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
-            kb = InlineKeyboardMarkup(rows)
+        text, kb = render_games_panel()
         with suppress(MessageNotModified):
             await query.message.edit_text(text, reply_markup=kb)
         return await query.answer()
@@ -1948,8 +2022,10 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             return await query.answer("Sirf Owner delete kar sakta hai.", show_alert=True)
         game_rooms.pop(data[8:], None)
         await query.answer("Game room deleted")
-        query.data = "zb_games"
-        return await zubi_panel_callbacks(_, query)
+        text, kb = render_games_panel()
+        with suppress(MessageNotModified):
+            await query.message.edit_text(text, reply_markup=kb)
+        return
 
     if data == "zb_clear_ask":
         if not is_owner(uid):
@@ -2056,6 +2132,7 @@ async def register_commands():
 
 
 async def main():
+    global reaper_task
     shutil.rmtree(STORAGE_DIR, ignore_errors=True)
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2067,6 +2144,7 @@ async def main():
     print(f"Zubi Backend listening on 0.0.0.0:{SERVER_PORT}")
 
     await start_tunnel_manager()
+    reaper_task = asyncio.create_task(cleanup_reaper_loop())
 
     await bot.start()
     await register_commands()
@@ -2081,12 +2159,13 @@ async def main():
         await stop_event.wait()
     finally:
         print("Shutting down Zubi cleanly...")
+        for t in (reaper_task, tunnel_task):
+            if t and not t.done():
+                t.cancel()
+                with suppress(asyncio.CancelledError):
+                    await t
         for rid in list(rooms.keys()):
             await delete_room(rid)
-        if tunnel_task and not tunnel_task.done():
-            tunnel_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await tunnel_task
         if tunnel_proc and tunnel_proc.returncode is None:
             with suppress(ProcessLookupError):
                 tunnel_proc.terminate()
