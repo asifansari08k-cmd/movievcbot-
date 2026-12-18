@@ -1,4 +1,4 @@
-# Zubi — Cozy Cinema Home & 2-Way Sync Watch Party UI
+# Zubi — Cozy Cinema Home & 2-Way Sync Watch Party UI (Glitch-Free Edition)
 
 HOME_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -108,7 +108,6 @@ HOME_HTML = r"""<!DOCTYPE html>
 
   .wrap { max-width: 1080px; margin: 22px auto 0; padding: 0 18px; display: flex; flex-direction: column; gap: 28px; }
 
-  /* Hero Banner */
   .hero {
     background: linear-gradient(135deg, var(--blush) 0%, var(--blush-2) 100%);
     border: 1.5px solid var(--border);
@@ -146,14 +145,12 @@ HOME_HTML = r"""<!DOCTYPE html>
   .buddy-mini:first-child { margin-left: 0; }
   .hero-art { display: flex; justify-content: center; align-items: center; }
 
-  /* Section Titles */
   .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
   .sec-title {
     font-family: "Quicksand", sans-serif; font-size: 19px; font-weight: 700;
     display: inline-flex; align-items: center; gap: 8px;
   }
 
-  /* Add Movie Card */
   .card {
     background: var(--surface); border: 1.5px solid var(--border);
     border-radius: 24px; padding: 20px; box-shadow: var(--shadow);
@@ -202,7 +199,6 @@ HOME_HTML = r"""<!DOCTYPE html>
 
   .note-row { margin-top: 12px; font-size: 12.5px; color: var(--text-2); font-weight: 600; }
 
-  /* Active Friend Rooms Grid */
   .rooms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
   .room-card {
     background: var(--surface); border: 1.5px solid var(--border);
@@ -222,13 +218,17 @@ HOME_HTML = r"""<!DOCTYPE html>
     background: var(--surface); border: 1px solid var(--border); color: var(--text);
     display: inline-flex; align-items: center; gap: 5px;
   }
+  .audio-pill {
+    position: absolute; top: 9px; right: 9px;
+    font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border); color: var(--accent);
+  }
   .room-title { font-family: "Quicksand", sans-serif; font-size: 15.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .room-sub { font-size: 12.5px; color: var(--text-2); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .room-sub { font-size: 12.5px; color: var(--text-2); font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .room-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 4px; }
   .room-btns { display: flex; gap: 6px; flex: 1; }
   .room-btns .btn-pink { flex: 1; }
 
-  /* Mini Games Strip */
   .games-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
   .game-tile {
     background: var(--surface); border: 1.5px solid var(--border);
@@ -283,12 +283,11 @@ HOME_HTML = r"""<!DOCTYPE html>
   </header>
 
   <main class="wrap">
-    <!-- Hero -->
     <section class="hero">
       <div>
         <div class="hero-badge">✦ NOW STREAMING TOGETHER</div>
         <h1>Cozy Movie Night<br/>with your besties</h1>
-        <p>Sync movies, chat in real time, float cute stickers, and play Ludo, Chess, Carrom &amp; Saanp Seedhi together in your own private Zubi space.</p>
+        <p>Sync movies, switch dual-audio tracks live, float cute stickers, and play Ludo, Chess, Carrom &amp; Saanp Seedhi together in your private Zubi space.</p>
         <div class="hero-actions">
           <a href="#addSection" class="btn btn-pink">✦ Upload / Add Movie</a>
           <a href="/games" class="btn">🎲 Play Games Together</a>
@@ -299,52 +298,41 @@ HOME_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- Custom Cozy Bunny & Kitty Popcorn SVG Illustration -->
       <div class="hero-art">
         <svg width="260" height="205" viewBox="0 0 260 205" fill="none">
-          <!-- TV Glow -->
           <rect x="155" y="22" width="84" height="58" rx="12" fill="#DCE4FF" stroke="#463138" stroke-width="2.2"/>
           <rect x="162" y="29" width="70" height="44" rx="7" fill="#A5B4FC"/>
           <circle cx="182" cy="46" r="3" fill="#FFF7CC"/>
           <circle cx="212" cy="40" r="2.2" fill="#FFF7CC"/>
           <circle cx="204" cy="59" r="2.5" fill="#FFF7CC"/>
-          <!-- Sparkles -->
           <path d="M126 24L129 31L136 34L129 37L126 44L123 37L116 34L123 31Z" fill="#FFD166"/>
           <path d="M36 52L38 57L43 59L38 61L36 66L34 61L29 59L34 57Z" fill="#FFD166"/>
-          <!-- Cushion -->
           <rect x="26" y="102" width="208" height="84" rx="34" fill="#FDE2EB" stroke="#463138" stroke-width="2.2"/>
-          <!-- Bunny Ears -->
           <ellipse cx="74" cy="54" rx="12" ry="30" transform="rotate(-10 74 54)" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/>
           <ellipse cx="74" cy="56" rx="6" ry="20" transform="rotate(-10 74 56)" fill="#FBCFE0"/>
           <ellipse cx="102" cy="52" rx="12" ry="30" transform="rotate(8 102 52)" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/>
           <ellipse cx="102" cy="54" rx="6" ry="20" transform="rotate(8 102 54)" fill="#FBCFE0"/>
-          <!-- Bunny Head -->
           <circle cx="88" cy="96" r="30" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/>
           <circle cx="77" cy="94" r="3" fill="#463138"/>
           <circle cx="99" cy="94" r="3" fill="#463138"/>
           <ellipse cx="71" cy="100" rx="5.5" ry="3.2" fill="#F9B4CC"/>
           <ellipse cx="105" cy="100" rx="5.5" ry="3.2" fill="#F9B4CC"/>
           <path d="M84 100Q88 104 92 100" stroke="#463138" stroke-width="2" stroke-linecap="round"/>
-          <!-- Kitty Ears -->
           <polygon points="145,76 152,50 170,68" fill="#E9D8C8" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/>
           <polygon points="198,76 193,50 175,68" fill="#E9D8C8" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/>
-          <!-- Kitty Head -->
           <circle cx="172" cy="98" r="29" fill="#F6EDE4" stroke="#463138" stroke-width="2.2"/>
           <path d="M161 95Q164 91 167 95" stroke="#463138" stroke-width="2.2" stroke-linecap="round"/>
           <path d="M178 95Q181 91 184 95" stroke="#463138" stroke-width="2.2" stroke-linecap="round"/>
           <ellipse cx="155" cy="102" rx="5" ry="3" fill="#F9B4CC"/>
           <ellipse cx="189" cy="102" rx="5" ry="3" fill="#F9B4CC"/>
           <path d="M168 102Q172 107 176 102" stroke="#463138" stroke-width="2" stroke-linecap="round"/>
-          <!-- Cozy Strawberry Blanket -->
           <path d="M40 132C40 118 220 118 220 132L224 176C224 186 212 192 200 192H60C48 192 36 186 36 176L40 132Z" fill="#FFD1E3" stroke="#463138" stroke-width="2.2"/>
-          <!-- Popcorn Bucket -->
           <circle cx="118" cy="126" r="8" fill="#FFF3C4" stroke="#463138" stroke-width="1.8"/>
           <circle cx="130" cy="122" r="9" fill="#FFF7D6" stroke="#463138" stroke-width="1.8"/>
           <circle cx="142" cy="126" r="8" fill="#FFF3C4" stroke="#463138" stroke-width="1.8"/>
           <polygon points="110,132 150,132 144,184 116,184" fill="#FFFFFF" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/>
           <line x1="122" y1="132" x2="124" y2="184" stroke="#F07CA5" stroke-width="5"/>
           <line x1="137" y1="132" x2="135" y2="184" stroke="#F07CA5" stroke-width="5"/>
-          <!-- Cute Bow on Bucket -->
           <circle cx="130" cy="156" r="4" fill="#F07CA5" stroke="#463138" stroke-width="1.6"/>
           <ellipse cx="122" cy="156" rx="6" ry="4" fill="#F8A5C2" stroke="#463138" stroke-width="1.5"/>
           <ellipse cx="138" cy="156" rx="6" ry="4" fill="#F8A5C2" stroke="#463138" stroke-width="1.5"/>
@@ -352,7 +340,6 @@ HOME_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- Add Movie Section -->
     <section id="addSection">
       <div class="sec-head">
         <h2 class="sec-title">🎀 Add Movie to Zubi Storage</h2>
@@ -371,7 +358,7 @@ HOME_HTML = r"""<!DOCTYPE html>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
             <div class="dz-title">Tap to pick a movie or drag it here</div>
-            <div class="dz-sub">MP4, MKV, MOV • Chunked upload • Auto browser-safe MP4 fix</div>
+            <div class="dz-sub">MP4, MKV, MOV • Chunked upload • Multi-audio &amp; browser-safe MP4 fix</div>
           </label>
           <input id="fileInput" type="file" accept="video/*,.mkv,.mp4,.mov,.webm" />
         </div>
@@ -399,7 +386,6 @@ HOME_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- Active Friend Rooms -->
     <section id="roomsSection">
       <div class="sec-head">
         <h2 class="sec-title">✨ Active Cozy Rooms</h2>
@@ -410,7 +396,6 @@ HOME_HTML = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- Multiplayer Games Strip -->
     <section>
       <div class="sec-head">
         <h2 class="sec-title">🎮 Zubi Multiplayer Games</h2>
@@ -461,7 +446,6 @@ HOME_HTML = r"""<!DOCTYPE html>
     pippin: `<svg viewBox="0 0 64 64"><circle cx="32" cy="37" r="20" fill="#FFE680" stroke="#463138" stroke-width="2.5"/><path d="M29 17Q32 10 36 16" fill="none" stroke="#463138" stroke-width="2.4" stroke-linecap="round"/><circle cx="25" cy="34" r="2.4" fill="#463138"/><circle cx="39" cy="34" r="2.4" fill="#463138"/><ellipse cx="32" cy="40" rx="6" ry="3.6" fill="#FF9F43" stroke="#463138" stroke-width="1.8"/><ellipse cx="19" cy="39" rx="3.5" ry="2" fill="#F8A5C2"/><ellipse cx="45" cy="39" rx="3.5" ry="2" fill="#F8A5C2"/></svg>`
   };
 
-  // Fill hero buddies
   const stack = document.getElementById("heroBuddyStack");
   Object.values(BUDDIES).forEach((svg) => {
     const d = document.createElement("div");
@@ -470,7 +454,6 @@ HOME_HTML = r"""<!DOCTYPE html>
     stack.appendChild(d);
   });
 
-  // Dim mode persistence
   const dimBtn = document.getElementById("dimBtn");
   function syncDim(isDim) {
     document.body.classList.toggle("dim-mode", isDim);
@@ -480,7 +463,6 @@ HOME_HTML = r"""<!DOCTYPE html>
   syncDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => syncDim(!document.body.classList.contains("dim-mode")));
 
-  // Tabs
   const tabFile = document.getElementById("tabFile");
   const tabUrl = document.getElementById("tabUrl");
   const paneFile = document.getElementById("paneFile");
@@ -495,7 +477,6 @@ HOME_HTML = r"""<!DOCTYPE html>
     document.getElementById("urlInput").focus();
   });
 
-  // Upload logic
   const dropzone = document.getElementById("dropzone");
   const fileInput = document.getElementById("fileInput");
   const uploadProg = document.getElementById("uploadProg");
@@ -522,15 +503,18 @@ HOME_HTML = r"""<!DOCTYPE html>
     return new Promise((res, rej) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url, true);
+      xhr.timeout = 60000;
       xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProg) onProg(e.loaded); };
       xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? res() : rej(new Error(xhr.responseText || `HTTP ${xhr.status}`));
       xhr.onerror = () => rej(new Error("Network error"));
+      xhr.ontimeout = () => rej(new Error("Chunk timed out"));
       xhr.send(blob);
     });
   }
 
   async function uploadFile(file) {
     if (uploading) return alert("Ek upload pehle se chal raha hai!");
+    if (!file.size) return alert("Empty file select ki hai.");
     uploading = true;
     uploadProg.classList.add("show");
     upName.textContent = file.name;
@@ -539,6 +523,7 @@ HOME_HTML = r"""<!DOCTYPE html>
     upDetail.textContent = `0 MB / ${fmtMB(file.size)}`;
     upSpeed.textContent = "Starting...";
 
+    let createdRoomId = null;
     try {
       const initRes = await fetch("/api/upload/init", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -546,6 +531,7 @@ HOME_HTML = r"""<!DOCTYPE html>
       });
       if (!initRes.ok) throw new Error(await initRes.text());
       const { room_id } = await initRes.json();
+      createdRoomId = room_id;
 
       const t0 = Date.now();
       let offset = 0;
@@ -566,7 +552,8 @@ HOME_HTML = r"""<!DOCTYPE html>
             break;
           } catch (err) {
             if (a === 4) throw err;
-            await new Promise((r) => setTimeout(r, 1200));
+            upSpeed.textContent = `Retrying (${a}/3)...`;
+            await new Promise((r) => setTimeout(r, 1400 * a));
           }
         }
         offset = end;
@@ -580,6 +567,9 @@ HOME_HTML = r"""<!DOCTYPE html>
       lastHash = "";
       await loadRooms();
     } catch (err) {
+      if (createdRoomId) {
+        fetch(`/api/rooms/${createdRoomId}`, { method: "DELETE" }).catch(() => {});
+      }
       alert("Upload Error: " + err.message);
       upSpeed.textContent = "Failed";
     } finally {
@@ -603,8 +593,8 @@ HOME_HTML = r"""<!DOCTYPE html>
     } catch (e) { alert("Error: " + e.message); }
     finally { urlBtn.disabled = false; urlBtn.textContent = "Save to Zubi"; }
   });
+  urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") urlBtn.click(); });
 
-  // Quick game launch from home
   document.querySelectorAll("[data-quick-game]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const type = btn.dataset.quickGame;
@@ -628,6 +618,7 @@ HOME_HTML = r"""<!DOCTYPE html>
   ];
 
   async function loadRooms() {
+    if (document.hidden) return;
     try {
       const res = await fetch("/api/rooms", { cache: "no-store" });
       if (!res.ok) return;
@@ -650,10 +641,13 @@ HOME_HTML = r"""<!DOCTYPE html>
         card.className = "room-card";
         const roomUrl = `${location.origin}/room/${m.room_id}`;
         const dotColor = m.status === "ready" ? "var(--ok)" : (m.status === "error" ? "var(--danger)" : "var(--warn)");
+        const audioTag = (m.audio_tracks && m.audio_tracks > 1)
+          ? `<span class="audio-pill">🔊 ${m.audio_tracks} Audio</span>` : "";
 
         card.innerHTML = `
           <div class="room-art">
             <span class="room-status-pill"><span style="width:7px;height:7px;border-radius:50%;background:${dotColor};display:inline-block;"></span><span class="st"></span></span>
+            ${audioTag}
             ${ROOM_THEMES[idx % ROOM_THEMES.length]}
           </div>
           <div class="room-title"></div>
@@ -706,8 +700,9 @@ HOME_HTML = r"""<!DOCTYPE html>
   }
 
   document.getElementById("refreshBtn").addEventListener("click", () => { lastHash = ""; loadRooms(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadRooms(); });
   loadRooms();
-  setInterval(loadRooms, 3000);
+  setInterval(loadRooms, 3500);
 })();
 </script>
 </body>
@@ -740,7 +735,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     --ok: #3EB489;
     --shadow: 0 10px 28px rgba(215, 130, 158, 0.14);
   }
-  /* Cozy Cocoa-Mocha Night / Dim Lights Mode */
   body.dim-mode {
     --bg: #241B1E;
     --surface: #302428;
@@ -768,6 +762,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     position: sticky; top: 0; z-index: 25;
     background: color-mix(in srgb, var(--bg) 90%, transparent);
     backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid var(--border);
     padding: 10px 16px;
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
@@ -796,6 +791,12 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   button:active { transform: scale(0.95); }
   button.primary { background: var(--accent); color: #FFF; border-color: var(--accent); }
   button.primary:hover { background: var(--accent-hover); }
+  select.audio-sel {
+    height: 33px; padding: 0 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    font-family: inherit; background: var(--surface); color: var(--text);
+    border: 1.5px solid var(--border-strong); outline: none; cursor: pointer; max-width: 155px;
+  }
+  select.audio-sel:focus { border-color: var(--accent); }
 
   main {
     flex: 1; display: grid; grid-template-columns: 1fr 340px; gap: 16px;
@@ -815,10 +816,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   }
   video { width: 100%; max-height: 68dvh; display: block; background: #000; outline: none; }
 
-  /* Floating Sticker Layer */
-  .float-layer {
-    position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6;
-  }
+  .float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 6; }
   .float-sticker {
     position: absolute; bottom: 16px; right: 20px; width: 52px; height: 52px;
     animation: floatUp 2.3s cubic-bezier(.22,.61,.36,1) forwards;
@@ -851,7 +849,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     padding: 5px 12px; border-radius: 999px; font-variant-numeric: tabular-nums;
   }
 
-  /* Custom Cute Sticker Reaction Dock */
   .sticker-dock-wrap { display: flex; justify-content: center; }
   .sticker-dock {
     display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
@@ -867,7 +864,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   .stk-btn:active { transform: scale(0.92); }
   .stk-btn svg { width: 30px; height: 30px; }
 
-  /* Right Cozy Sidebar */
   .sidebar {
     background: var(--surface); border: 1.5px solid var(--border);
     border-radius: 24px; box-shadow: var(--shadow);
@@ -885,7 +881,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     padding: 3px 10px; border-radius: 999px;
   }
 
-  /* Watch Buddies Row (Mimi, Yuki, BunBun, Pippin style) */
   .buddies-grid {
     padding: 12px; border-bottom: 1px solid var(--border);
     display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 8px;
@@ -935,7 +930,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   }
   input:focus { border-color: var(--accent); }
 
-  /* Join & Pick Your Watch Buddy Overlay */
   .overlay {
     position: fixed; inset: 0; z-index: 60; padding: 16px;
     background: color-mix(in srgb, var(--bg) 92%, transparent);
@@ -964,7 +958,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <!-- Pick Your Watch Buddy Modal -->
   <div id="joinOverlay" class="overlay">
     <div class="join-card">
       <div style="font-size:12px;font-weight:800;color:var(--accent);letter-spacing:.06em;">🎀 ZUBI COZY ROOM</div>
@@ -990,7 +983,8 @@ PLAYER_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
     </div>
-    <div class="top-btns">
+    <div class="top-btns" id="topBtns">
+      <select id="audioSelect" class="audio-sel hidden" title="Switch Audio Track"></select>
       <button id="dimBtn" type="button" title="Dim Lights">🌙 Dim Lights</button>
       <button id="micPulseBtn" type="button" title="Toggle Speaking Glow">🎙️ Mic Vibe</button>
       <button id="copyBtn" type="button">🔗 Invite</button>
@@ -1002,7 +996,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     <section class="stage">
       <div class="player-frame">
         <div class="video-box">
-          <video id="player" controls playsinline preload="metadata" src="/media/__ROOM_ID__"></video>
+          <video id="player" controls playsinline preload="auto" src="/media/__ROOM_ID__"></video>
           <div id="floatLayer" class="float-layer"></div>
           <div id="toast" class="toast">Synced</div>
         </div>
@@ -1019,7 +1013,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- Custom Floating Sticker Reactions Bar -->
       <div class="sticker-dock-wrap">
         <div class="sticker-dock" id="stickerDock"></div>
       </div>
@@ -1043,28 +1036,14 @@ PLAYER_HTML = r"""<!DOCTYPE html>
 (() => {
   const ROOM_ID = "__ROOM_ID__";
 
-  // 4 Cute Cartoon Watch Buddies with Cozy Headphones
   const BUDDY_LIST = [
-    {
-      id: "mimi", label: "Mimi",
-      svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><ellipse cx="23" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="23" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><ellipse cx="41" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="41" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><circle cx="32" cy="38" r="18" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="36.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="36.5" r="2.2" fill="#463138"/><ellipse cx="21" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><ellipse cx="43" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><path d="M29 41.5Q32 44.5 35 41.5" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>`
-    },
-    {
-      id: "yuki", label: "Yuki",
-      svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#A78BFA" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><polygon points="16,28 20,12 31,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><polygon points="48,28 44,12 33,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><circle cx="32" cy="38" r="18" fill="#F6EDE4" stroke="#463138" stroke-width="2.2"/><path d="M23.5 37Q26 34 28.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><path d="M35.5 37Q38 34 40.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><ellipse cx="21" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><ellipse cx="43" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><path d="M29 42Q32 45 35 42" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>`
-    },
-    {
-      id: "bunbun", label: "BunBun",
-      svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><circle cx="18" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="46" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="32" cy="38" r="18" fill="#D6A68A" stroke="#463138" stroke-width="2.2"/><ellipse cx="32" cy="43" rx="7.5" ry="5.5" fill="#F7E3D4"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="32" cy="41" r="2.1" fill="#463138"/></svg>`
-    },
-    {
-      id: "pippin", label: "Pippin",
-      svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#7CC6FE" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><circle cx="32" cy="38" r="18" fill="#FFE680" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><ellipse cx="32" cy="41.5" rx="5.5" ry="3.4" fill="#FF9F43" stroke="#463138" stroke-width="1.7"/><ellipse cx="20.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/><ellipse cx="43.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/></svg>`
-    }
+    { id: "mimi", label: "Mimi", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><ellipse cx="23" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="23" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><ellipse cx="41" cy="17" rx="5" ry="12" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><ellipse cx="41" cy="18" rx="2.3" ry="7.5" fill="#FBCFE0"/><circle cx="32" cy="38" r="18" fill="#FFFDF9" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="36.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="36.5" r="2.2" fill="#463138"/><ellipse cx="21" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><ellipse cx="43" cy="41.5" rx="3.8" ry="2.2" fill="#F8A5C2"/><path d="M29 41.5Q32 44.5 35 41.5" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>` },
+    { id: "yuki", label: "Yuki", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#A78BFA" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#C4B5FD" stroke="#463138" stroke-width="1.8"/><polygon points="16,28 20,12 31,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><polygon points="48,28 44,12 33,22" fill="#E6D2C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><circle cx="32" cy="38" r="18" fill="#F6EDE4" stroke="#463138" stroke-width="2.2"/><path d="M23.5 37Q26 34 28.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><path d="M35.5 37Q38 34 40.5 37" fill="none" stroke="#463138" stroke-width="2.1" stroke-linecap="round"/><ellipse cx="21" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><ellipse cx="43" cy="42" rx="3.5" ry="2.1" fill="#F8A5C2"/><path d="M29 42Q32 45 35 42" fill="none" stroke="#463138" stroke-width="1.9" stroke-linecap="round"/></svg>` },
+    { id: "bunbun", label: "BunBun", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#F07CA5" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#F8A5C2" stroke="#463138" stroke-width="1.8"/><circle cx="18" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="46" cy="22" r="7" fill="#C99679" stroke="#463138" stroke-width="2.1"/><circle cx="32" cy="38" r="18" fill="#D6A68A" stroke="#463138" stroke-width="2.2"/><ellipse cx="32" cy="43" rx="7.5" ry="5.5" fill="#F7E3D4"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="32" cy="41" r="2.1" fill="#463138"/></svg>` },
+    { id: "pippin", label: "Pippin", svg: `<svg viewBox="0 0 64 64"><path d="M12 34C12 18 52 18 52 34" fill="none" stroke="#7CC6FE" stroke-width="4" stroke-linecap="round"/><rect x="8" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><rect x="49" y="30" width="7" height="14" rx="3.5" fill="#BAE0FF" stroke="#463138" stroke-width="1.8"/><circle cx="32" cy="38" r="18" fill="#FFE680" stroke="#463138" stroke-width="2.2"/><circle cx="25.5" cy="35.5" r="2.2" fill="#463138"/><circle cx="38.5" cy="35.5" r="2.2" fill="#463138"/><ellipse cx="32" cy="41.5" rx="5.5" ry="3.4" fill="#FF9F43" stroke="#463138" stroke-width="1.7"/><ellipse cx="20.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/><ellipse cx="43.5" cy="40.5" rx="3.2" ry="1.8" fill="#F8A5C2"/></svg>` }
   ];
   const BUDDY_MAP = Object.fromEntries(BUDDY_LIST.map((b) => [b.id, b.svg]));
 
-  // 6 Custom Cute SVG Stickers (Blushing Bunny, Pink Bow, Popcorn Bucket, Laughing Cat, Peach Heart, Cute Cry)
   const STICKERS = {
     bunny: `<svg viewBox="0 0 48 48"><ellipse cx="17" cy="13" rx="4.5" ry="10" fill="#FFFDF9" stroke="#463138" stroke-width="2"/><ellipse cx="31" cy="13" rx="4.5" ry="10" fill="#FFFDF9" stroke="#463138" stroke-width="2"/><ellipse cx="17" cy="14" rx="2" ry="6" fill="#FBCFE0"/><ellipse cx="31" cy="14" rx="2" ry="6" fill="#FBCFE0"/><circle cx="24" cy="29" r="14" fill="#FFFDF9" stroke="#463138" stroke-width="2.1"/><circle cx="19" cy="28" r="1.9" fill="#463138"/><circle cx="29" cy="28" r="1.9" fill="#463138"/><ellipse cx="15" cy="32" rx="3.2" ry="1.8" fill="#F8A5C2"/><ellipse cx="33" cy="32" rx="3.2" ry="1.8" fill="#F8A5C2"/><path d="M21 32Q24 35 27 32" fill="none" stroke="#463138" stroke-width="1.8" stroke-linecap="round"/></svg>`,
     bow: `<svg viewBox="0 0 48 48"><path d="M24 23C18 13 6 10 5 20C4 28 14 31 21 26Z" fill="#F8A5C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><path d="M24 23C30 13 42 10 43 20C44 28 34 31 27 26Z" fill="#F8A5C2" stroke="#463138" stroke-width="2.1" stroke-linejoin="round"/><path d="M21 26L14 40L21 36L24 26" fill="#F07CA5" stroke="#463138" stroke-width="1.9" stroke-linejoin="round"/><path d="M27 26L34 40L27 36L24 26" fill="#F07CA5" stroke="#463138" stroke-width="1.9" stroke-linejoin="round"/><circle cx="24" cy="23" r="4.8" fill="#F07CA5" stroke="#463138" stroke-width="2.1"/></svg>`,
@@ -1091,8 +1070,16 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   const togglePlayBtn = document.getElementById("togglePlayBtn");
   const dimBtn = document.getElementById("dimBtn");
   const micPulseBtn = document.getElementById("micPulseBtn");
+  const audioSelect = document.getElementById("audioSelect");
 
-  const myCid = Math.random().toString(36).slice(2, 10);
+  // Stable tab ID (page refresh par duplicate buddy nahi banega)
+  const cidKey = `zubi_cid_${ROOM_ID}`;
+  let myCid = sessionStorage.getItem(cidKey);
+  if (!myCid) {
+    myCid = Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem(cidKey, myCid);
+  }
+
   let myName = localStorage.getItem("zubi_name") || "";
   let myAvatar = localStorage.getItem("zubi_avatar") || "mimi";
   let mySpeaking = false;
@@ -1100,6 +1087,13 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   let lastSeq = -1;
   let lastMsgId = 0;
   let lastReactId = 0;
+  let lastBuddiesHash = "";
+
+  // Audio Track Sync State
+  let curAudioVer = 0;
+  let curAudioIdx = 0;
+  let audioTracksLoaded = false;
+  let audioReloading = false;
 
   // Anti-Ping-Pong & Scrub-Smart Sync Locks
   let pendingPosts = 0;
@@ -1112,11 +1106,11 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   let localScrubbing = false;
   let intendedPlayOnSeek = false;
   let polling = false;
+  let roomGone = false;
   let toastTimer = null;
 
   nameInput.value = myName;
 
-  // Dim Lights Toggle
   function setDim(isDim) {
     document.body.classList.toggle("dim-mode", isDim);
     dimBtn.textContent = isDim ? "☀️ Lights On" : "🌙 Dim Lights";
@@ -1125,7 +1119,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   setDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => setDim(!document.body.classList.contains("dim-mode")));
 
-  // Build Watch Buddy Picker
   const buddyPicker = document.getElementById("buddyPicker");
   BUDDY_LIST.forEach((b) => {
     const el = document.createElement("button");
@@ -1141,7 +1134,6 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     buddyPicker.appendChild(el);
   });
 
-  // Build Custom Sticker Dock
   const stickerDock = document.getElementById("stickerDock");
   Object.entries(STICKERS).forEach(([key, svg]) => {
     const btn = document.createElement("button");
@@ -1185,7 +1177,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     toastEl.textContent = text;
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
   }
 
   function addChat(name, text, avatar = "mimi", isSys = false) {
@@ -1216,6 +1208,9 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   }
 
   function renderBuddies(list) {
+    const hash = JSON.stringify(list);
+    if (hash === lastBuddiesHash) return;
+    lastBuddiesHash = hash;
     viewerCount.textContent = `${list.length} online`;
     buddiesBox.innerHTML = "";
     list.forEach((v) => {
@@ -1231,11 +1226,82 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   }
 
   function lockRemote(ms = 1200) { remoteLockUntil = Math.max(remoteLockUntil, Date.now() + ms); }
-  function isRemoteLocked() { return remoteSeekActive || Date.now() < remoteLockUntil; }
+  function isRemoteLocked() { return audioReloading || remoteSeekActive || Date.now() < remoteLockUntil; }
   function markLocalAction() { lastLocalActionAt = Date.now(); mismatchTicks = 0; }
 
+  function populateAudioDropdown(tracks, activeIdx) {
+    if (!tracks || tracks.length <= 1) return;
+    if (!audioTracksLoaded) {
+      audioTracksLoaded = true;
+      audioSelect.innerHTML = "";
+      tracks.forEach((tr) => {
+        const opt = document.createElement("option");
+        opt.value = String(tr.index);
+        opt.textContent = "🔊 " + tr.label;
+        audioSelect.appendChild(opt);
+      });
+      audioSelect.classList.remove("hidden");
+    }
+    if (!audioReloading) audioSelect.value = String(activeIdx || 0);
+  }
+
+  function reloadVideoWithAudio(newIdx, newVer, targetPos, shouldPlay, label) {
+    audioReloading = true;
+    curAudioIdx = newIdx;
+    curAudioVer = newVer;
+    audioSelect.value = String(newIdx);
+    clearTimeout(pauseTimer); clearTimeout(seekTimer);
+    pauseTimer = null; seekTimer = null; localScrubbing = false;
+    lockRemote(3000);
+
+    const safePos = Math.max(0, Number(targetPos) || video.currentTime || 0);
+    video.src = `/media/${ROOM_ID}?a=${newIdx}&v=${newVer}`;
+    const finishReload = () => {
+      lockRemote(1600);
+      try { video.currentTime = safePos; } catch (_) {}
+      if (shouldPlay) video.play().catch(() => showToast("Tap ▶ Play to resume"));
+      else video.pause();
+      togglePlayBtn.textContent = shouldPlay ? "❚❚ Pause" : "▶ Play";
+      showToast(`🔊 Audio: ${label || "Updated"}`);
+      setTimeout(() => { audioReloading = false; }, 1000);
+    };
+    video.addEventListener("loadedmetadata", finishReload, { once: true });
+    setTimeout(() => { audioReloading = false; }, 8000);
+    video.load();
+  }
+
+  audioSelect.addEventListener("change", async () => {
+    if (audioReloading) return;
+    const idx = Number(audioSelect.value);
+    audioReloading = true;
+    audioSelect.disabled = true;
+    showToast("🔊 Switching audio track (5-12s)...");
+    try {
+      const res = await fetch(`/api/audio/${ROOM_ID}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: idx, actor: myName || "Bestie" }),
+      });
+      const out = await res.json();
+      if (res.ok && out.ok) {
+        lastSeq = Math.max(lastSeq, out.seq || lastSeq);
+        reloadVideoWithAudio(out.audio_index, out.audio_ver, out.position ?? video.currentTime, out.playing ?? !video.paused, out.label);
+      } else {
+        showToast(out.error || "Audio switch failed");
+        audioSelect.value = String(curAudioIdx);
+        audioReloading = false;
+      }
+    } catch (_) {
+      showToast("Audio switch error");
+      audioSelect.value = String(curAudioIdx);
+      audioReloading = false;
+    } finally {
+      audioSelect.disabled = false;
+    }
+  });
+
   function applyRemoteState(st, reasonText = "") {
-    if (!joined) return;
+    if (!joined || audioReloading) return;
     clearTimeout(pauseTimer); clearTimeout(seekTimer);
     pauseTimer = null; seekTimer = null; localScrubbing = false; mismatchTicks = 0;
     lockRemote(1500);
@@ -1259,6 +1325,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     connDot.classList.add("on");
     connText.textContent = "Synced";
     renderBuddies(data.viewers || []);
+    populateAudioDropdown(data.audio_tracks || [], data.audio_index || 0);
 
     (data.messages || []).forEach((m) => {
       if (m.id > lastMsgId) {
@@ -1276,6 +1343,21 @@ PLAYER_HTML = r"""<!DOCTYPE html>
       }
     });
 
+    // Audio track version sync (join ya remote switch par)
+    if (curAudioVer === 0) {
+      curAudioVer = data.audio_ver || 1;
+      curAudioIdx = data.audio_index || 0;
+      if (curAudioIdx > 0) {
+        reloadVideoWithAudio(curAudioIdx, curAudioVer, data.position, data.playing, data.audio_label);
+        lastSeq = Math.max(lastSeq, data.seq);
+        return;
+      }
+    } else if (!audioReloading && data.audio_ver && data.audio_ver > curAudioVer) {
+      lastSeq = Math.max(lastSeq, data.seq);
+      reloadVideoWithAudio(data.audio_index || 0, data.audio_ver, data.position, data.playing, data.audio_label);
+      return;
+    }
+
     if (forceApply) {
       lastSeq = Math.max(lastSeq, data.seq);
       applyRemoteState(data, `Synced at ${fmtTime(data.position)}`);
@@ -1283,12 +1365,12 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     }
 
     if (data.seq < lastSeq) return;
-    if (pendingPosts > 0) return;
+    if (pendingPosts > 0 || audioReloading) return;
     if (reqStartedAt && reqStartedAt < lastLocalActionAt) return;
 
     if (data.seq > lastSeq) {
       lastSeq = data.seq;
-      if (data.last_sender !== myCid) {
+      if (data.last_sender !== myCid && data.last_action !== "audio") {
         let label = "";
         if (data.last_action === "play") label = `${data.last_actor} played • ${fmtTime(data.position)}`;
         else if (data.last_action === "pause") label = `${data.last_actor} paused • ${fmtTime(data.position)}`;
@@ -1298,15 +1380,17 @@ PLAYER_HTML = r"""<!DOCTYPE html>
       return;
     }
 
+    // Passive drift guard: sirf 2+ viewers hone par, jab video smoothly chal rahi ho
     if (
+      (data.viewers || []).length > 1 &&
       !isRemoteLocked() && !localScrubbing && !video.seeking &&
-      video.readyState >= 3 && (Date.now() - lastLocalActionAt) > 2500
+      video.readyState >= 4 && (Date.now() - lastLocalActionAt) > 3500
     ) {
       const drift = Math.abs((video.currentTime || 0) - data.position);
       const mismatch = data.playing ? video.paused : !video.paused;
-      if (drift > 2.2 || mismatch) {
+      if (drift > 4.5 || mismatch) {
         mismatchTicks += 1;
-        if (mismatchTicks >= 2) applyRemoteState(data);
+        if (mismatchTicks >= 3) applyRemoteState(data);
       } else {
         mismatchTicks = 0;
       }
@@ -1314,6 +1398,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
   }
 
   async function postAction(action, extra = {}) {
+    if (roomGone) return null;
     const isPb = (action === "play" || action === "pause" || action === "seek");
     if (isPb) { markLocalAction(); pendingPosts += 1; }
     try {
@@ -1325,6 +1410,13 @@ PLAYER_HTML = r"""<!DOCTYPE html>
           action, since: lastMsgId, since_react: lastReactId, ...extra
         }),
       });
+      if (res.status === 404) {
+        roomGone = true;
+        connDot.classList.remove("on");
+        connText.textContent = "Room Ended";
+        showToast("Room delete ho gaya ya server restart hua");
+        return null;
+      }
       if (!res.ok) return null;
       const data = await res.json();
       if (isPb) lastSeq = Math.max(lastSeq, data.seq);
@@ -1337,8 +1429,8 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  async function pollLoop() {
-    if (!joined || polling || pendingPosts > 0) return;
+  async function pollLoop(forceSync = false) {
+    if (!joined || roomGone || polling || pendingPosts > 0) return;
     polling = true;
     const startedAt = Date.now();
     try {
@@ -1348,14 +1440,22 @@ PLAYER_HTML = r"""<!DOCTYPE html>
         since: String(lastMsgId), since_react: String(lastReactId)
       });
       const res = await fetch(`/api/sync/${ROOM_ID}?${q.toString()}`, { cache: "no-store" });
-      if (res.ok) handleSyncData(await res.json(), false, startedAt);
-      else { connDot.classList.remove("on"); connText.textContent = "Reconnecting"; }
+      if (res.status === 404) {
+        roomGone = true;
+        connDot.classList.remove("on");
+        connText.textContent = "Room Ended";
+        showToast("Room close ho gaya hai");
+      } else if (res.ok) {
+        handleSyncData(await res.json(), forceSync, startedAt);
+      } else {
+        connDot.classList.remove("on"); connText.textContent = "Reconnecting";
+      }
     } catch (_) {
       connDot.classList.remove("on"); connText.textContent = "Reconnecting";
     } finally { polling = false; }
   }
 
-  // Scrub-Safe Native Video Listeners (Zero Pause-Play Loop)
+  // ---- Scrub-Safe Native Video Listeners ----
   video.addEventListener("seeking", () => {
     if (isRemoteLocked()) { lockRemote(1500); return; }
     if (!joined) return;
@@ -1405,12 +1505,18 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     }, 280);
   });
 
+  video.addEventListener("ended", () => {
+    togglePlayBtn.textContent = "▶ Play";
+    if (joined && !isRemoteLocked()) postAction("pause", { position: video.duration || video.currentTime });
+  });
+
   video.addEventListener("timeupdate", () => {
     timeBadge.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`;
   });
 
   document.querySelectorAll("[data-jump]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (audioReloading) return;
       const delta = Number(btn.dataset.jump);
       const next = Math.max(0, Math.min(video.duration || 1e9, (video.currentTime || 0) + delta));
       const shouldPlay = !video.paused;
@@ -1428,6 +1534,14 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     else video.pause();
   });
 
+  // Desktop keyboard shortcuts (Space, Left/Right arrows)
+  document.addEventListener("keydown", (e) => {
+    if (!joined || e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+    if (e.code === "Space") { e.preventDefault(); togglePlayBtn.click(); }
+    else if (e.code === "ArrowRight") { e.preventDefault(); document.querySelector('[data-jump="10"]')?.click(); }
+    else if (e.code === "ArrowLeft") { e.preventDefault(); document.querySelector('[data-jump="-10"]')?.click(); }
+  });
+
   micPulseBtn.addEventListener("click", async () => {
     mySpeaking = !mySpeaking;
     micPulseBtn.classList.toggle("primary", mySpeaking);
@@ -1438,11 +1552,7 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     }
   });
 
-  document.getElementById("resyncBtn").addEventListener("click", async () => {
-    const q = new URLSearchParams({ cid: myCid, name: myName, avatar: myAvatar, since: String(lastMsgId), since_react: String(lastReactId) });
-    const res = await fetch(`/api/sync/${ROOM_ID}?${q.toString()}`, { cache: "no-store" });
-    if (res.ok) handleSyncData(await res.json(), true);
-  });
+  document.getElementById("resyncBtn").addEventListener("click", () => pollLoop(true));
 
   document.getElementById("copyBtn").addEventListener("click", async () => {
     const btn = document.getElementById("copyBtn");
@@ -1467,20 +1577,57 @@ PLAYER_HTML = r"""<!DOCTYPE html>
     localStorage.setItem("zubi_name", myName);
     joined = true;
     joinOverlay.classList.add("hidden");
-    lockRemote(1600);
-    video.play().then(() => video.pause()).catch(() => {});
+    lockRemote(2000);
+
+    // Silent mobile autoplay unlock (no loud 0.2s audio blip!)
+    const prevMuted = video.muted;
+    video.muted = true;
+    video.play().then(() => { video.pause(); video.muted = prevMuted; }).catch(() => { video.muted = prevMuted; });
+
     const initData = await postAction("join");
     if (initData) handleSyncData(initData, true);
-    setInterval(pollLoop, 1000);
+    setInterval(() => pollLoop(false), 1000);
+
+    // Auto-Unstick Watchdog (corrupt frame par 7s freeze -> +2s nudge)
+    let lastWatchTime = -1;
+    let stuckSec = 0;
+    setInterval(() => {
+      if (!joined || audioReloading || video.paused || video.seeking || localScrubbing) {
+        stuckSec = 0;
+        lastWatchTime = video.currentTime;
+        return;
+      }
+      if (Math.abs(video.currentTime - lastWatchTime) < 0.05) {
+        stuckSec += 1;
+        if (stuckSec >= 7 && video.readyState >= 2) {
+          stuckSec = 0;
+          const jumpTo = Math.min(video.duration || 1e9, video.currentTime + 2.0);
+          lockRemote(1200);
+          try { video.currentTime = jumpTo; } catch (_) {}
+          video.play().catch(() => {});
+          showToast("Unstuck bad frame (+2s)");
+        }
+      } else {
+        stuckSec = 0;
+        lastWatchTime = video.currentTime;
+      }
+    }, 1000);
   });
 
   nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinBtn.click(); });
 
-  window.addEventListener("beforeunload", () => {
+  // WhatsApp / Lock-Screen se wapas aate hi instant resync
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && joined) pollLoop(false);
+  });
+
+  const sendLeave = () => {
     if (!joined) return;
     const body = JSON.stringify({ cid: myCid, name: myName, action: "leave" });
     navigator.sendBeacon(`/api/sync/${ROOM_ID}`, new Blob([body], { type: "application/json" }));
-  });
+  };
+  window.addEventListener("pagehide", sendLeave);
+  window.addEventListener("beforeunload", sendLeave);
 })();
 </script>
 </body>
