@@ -1,4 +1,4 @@
-# Zubi — Cozy Game Night Lobby & All 6 Animated Multiplayer Games with Sound FX
+# Zubi — Cozy Game Night Lobby & All 6 Animated Multiplayer Games (Glitch-Free Edition)
 # Games: Ludo, Chess, Carrom, Saanp Seedhi, Connect 4, Tic-Tac-Toe
 
 GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
@@ -239,7 +239,7 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
       <div class="join-box">
         <label for="roomCodeInput">Join with Room Code</label>
         <div class="join-row">
-          <input id="roomCodeInput" class="code-input" type="text" maxlength="12" placeholder="Enter code (e.g. a4f9c2)" />
+          <input id="roomCodeInput" class="code-input" type="text" maxlength="80" placeholder="Code ya link paste karo" />
           <button id="joinCodeBtn" class="btn btn-pink btn-sm" type="button">Join Table</button>
         </div>
       </div>
@@ -406,7 +406,10 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
 
   const codeInput = document.getElementById("roomCodeInput");
   document.getElementById("joinCodeBtn").addEventListener("click", () => {
-    const code = codeInput.value.trim().replace(/^#/, "");
+    let raw = codeInput.value.trim();
+    if (!raw) return codeInput.focus();
+    const m = raw.match(/\/game\/([a-zA-Z0-9_-]+)/);
+    const code = (m ? m[1] : raw).replace(/^#/, "").trim();
     if (!code) return codeInput.focus();
     location.href = `/game/${encodeURIComponent(code)}`;
   });
@@ -432,12 +435,18 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
   });
 
   const box = document.getElementById("activeGames");
-  async function loadGames() {
+  let lastLobbyHash = "";
+  async function loadGames(force = false) {
+    if (!force && document.hidden) return;
     try {
       const res = await fetch("/api/games", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       const list = data.games || [];
+      const h = JSON.stringify(list);
+      if (!force && h === lastLobbyHash) return;
+      lastLobbyHash = h;
+
       if (!list.length) {
         box.innerHTML = `<div class="empty">Abhi koi active table nahi hai — upar se koi bhi game Play dabao!</div>`;
         return;
@@ -452,13 +461,14 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
             <div class="ac-title">${g.emoji} ${g.title}</div>
             <span class="ac-pill">${g.players}/${g.max_players} Players</span>
           </div>
-          <div class="ac-sub">Code: <b>${g.game_id}</b> • ${g.player_names.length ? g.player_names.join(", ") : "Waiting for besties"}</div>
+          <div class="ac-sub">Code: <b>${g.game_id}</b> • <span class="ac-names"></span></div>
           <div class="ac-btns">
             <a class="btn btn-pink btn-sm" href="/game/${g.game_id}">Join Table</a>
             <button class="btn btn-sm copy-b" type="button">Copy</button>
             <button class="btn btn-sm btn-danger del-b" type="button">✕</button>
           </div>
         `;
+        c.querySelector(".ac-names").textContent = g.player_names.length ? g.player_names.join(", ") : "Waiting for besties";
         const cb = c.querySelector(".copy-b");
         cb.onclick = async () => {
           try { await navigator.clipboard.writeText(link); cb.textContent = "Copied!"; setTimeout(() => cb.textContent = "Copy", 1400); }
@@ -466,15 +476,16 @@ GAMES_LOBBY_HTML = r"""<!DOCTYPE html>
         };
         c.querySelector(".del-b").onclick = async () => {
           await fetch(`/api/games/${g.game_id}`, { method: "DELETE" });
-          loadGames();
+          loadGames(true);
         };
         box.appendChild(c);
       });
     } catch (_) {}
   }
-  document.getElementById("refreshBtn").addEventListener("click", loadGames);
-  loadGames();
-  setInterval(loadGames, 3500);
+  document.getElementById("refreshBtn").addEventListener("click", () => loadGames(true));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadGames(false); });
+  loadGames(true);
+  setInterval(() => loadGames(false), 3500);
 })();
 </script>
 </body>
@@ -582,7 +593,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
   .board-stage { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; position: relative; }
 
-  /* Floating Sticker & Confetti Layer */
   .float-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 16; }
   .float-sticker {
     position: absolute; bottom: 18px; right: 24px; width: 50px; height: 50px;
@@ -625,7 +635,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   .stk-btn:hover { transform: translateY(-4px) scale(1.08); border-color: var(--accent); background: var(--blush-2); }
   .stk-btn svg { width: 28px; height: 28px; }
 
-  /* Tic-Tac-Toe Animations */
+  /* Tic-Tac-Toe */
   .ttt-wrap {
     background: #FFF9F5; border: 2px solid var(--border-strong); border-radius: 24px;
     padding: 16px; box-shadow: inset 0 0 0 3px var(--blush);
@@ -653,7 +663,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     100% { transform: scale(1.06); box-shadow: 0 0 16px rgba(240,124,165,0.5); }
   }
 
-  /* Connect 4 Gravity Drop Animation */
+  /* Connect 4 */
   .c4-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(90vw, 420px); }
   .c4-nums { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; width: 100%; padding: 0 12px; }
   .c4-num {
@@ -671,9 +681,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     aspect-ratio: 1; border-radius: 50%; background: var(--bg);
     border: 2px solid rgba(70, 49, 56, 0.14); cursor: pointer; position: relative;
   }
-  .c4-disc {
-    position: absolute; inset: -1px; border-radius: 50%;
-  }
+  .c4-disc { position: absolute; inset: -1px; border-radius: 50%; }
   .c4-disc.p0 { background: radial-gradient(circle at 32% 30%, #FF8EB4, #EC4C84); border: 2px solid #B83364; }
   .c4-disc.p1 { background: radial-gradient(circle at 32% 30%, #FFF0A6, #F5C33B); border: 2px solid #C79B2A; }
   .c4-disc.win { box-shadow: 0 0 0 3px #FFF, 0 0 14px #FFF; animation: winPulse 0.8s ease-in-out infinite alternate; }
@@ -687,7 +695,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     100% { transform: translateY(0%); }
   }
 
-  /* Chess Board + Smooth Gliding Piece */
+  /* Chess */
   .chess-outer { display: flex; flex-direction: column; align-items: center; gap: 6px; position: relative; }
   .chess-mid { display: flex; align-items: center; gap: 6px; position: relative; }
   .ch-ranks { display: grid; grid-template-rows: repeat(8, 1fr); height: min(86vw, 440px); font-size: 11px; font-weight: 800; color: var(--text-3); align-items: center; }
@@ -716,7 +724,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     filter: drop-shadow(0 8px 10px rgba(70, 49, 56, 0.35));
   }
 
-  /* Dice Tumble Animation & Carrom Slider */
+  /* Dice & Carrom Slider */
   .action-strip { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; width: 100%; }
   .dice-box {
     width: 54px; height: 54px; border-radius: 16px; background: var(--blush);
@@ -753,13 +761,16 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     display: flex; flex-direction: column; align-items: center; gap: 4px; transition: .18s;
   }
   .pl-card.turn { border-color: var(--accent); box-shadow: 0 6px 16px rgba(240, 124, 165, 0.22); }
+  .pl-card.offline { opacity: 0.55; }
   .pl-av {
     width: 48px; height: 48px; border-radius: 50%; background: var(--blush);
     border: 2px solid var(--border-strong); padding: 3px;
   }
   .pl-name { font-size: 12.5px; font-weight: 800; max-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pl-tag { font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #E2F8EE; color: #1E7E5C; }
+  .pl-tag.off { background: var(--blush); color: var(--text-3); }
   body.dim-mode .pl-tag { background: #223B32; color: #8CE8C3; }
+  body.dim-mode .pl-tag.off { background: var(--blush); color: var(--text-3); }
   .pl-score { font-family: "Quicksand", sans-serif; font-size: 18px; font-weight: 700; color: var(--text); }
 
   .chat-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 9px; min-height: 190px; user-select: text; }
@@ -969,7 +980,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   const TTT_HEART = `<svg viewBox="0 0 48 48"><path d="M24 40C24 40 8 29.5 8 18.5C8 12.8 12.5 8.5 17.8 8.5C21 8.5 23.2 10.2 24 12C24.8 10.2 27 8.5 30.2 8.5C35.5 8.5 40 12.8 40 18.5C40 29.5 24 40 24 40Z" fill="#9A7268" stroke="#463138" stroke-width="2.2" stroke-linejoin="round"/></svg>`;
   const DICE_FACES = ["🎲", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
 
-  const myCid = Math.random().toString(36).slice(2, 10);
+  // Stable tab CID (refresh par same fixed seat par reconnect hoga!)
+  const cidKey = `zubi_gcid_${GAME_ID}`;
+  let myCid = sessionStorage.getItem(cidKey);
+  if (!myCid) {
+    myCid = Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem(cidKey, myCid);
+  }
+
   let myName = localStorage.getItem("zubi_name") || "";
   let myAvatar = localStorage.getItem("zubi_avatar") || "mimi";
   let joined = false;
@@ -979,10 +997,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   let lastReactId = 0;
   let lastAnimId = 0;
   let lastShotId = 0;
+  let lastPlayersHash = "";
   let lastWinnerAnnounced = null;
   let polling = false;
+  let sendingMove = false;
   let isAnimating = false;
+  let animGen = 0;
   let pendingRenderState = null;
+  let roomGone = false;
   let currentData = null;
 
   const joinOverlay = document.getElementById("joinOverlay");
@@ -1013,7 +1035,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   setDim(localStorage.getItem("zubi_dim") === "1");
   dimBtn.addEventListener("click", () => { SFX.click(); setDim(!document.body.classList.contains("dim-mode")); });
 
-  // Confetti Celebration
   function launchConfetti() {
     SFX.win();
     const cols = ["#F07CA5", "#FFE07D", "#68C39F", "#72AEFA", "#F8A5C2", "#FFFFFF"];
@@ -1030,7 +1051,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  // Buddy Picker
   const buddyPicker = document.getElementById("buddyPicker");
   BUDDY_LIST.forEach((b) => {
     const el = document.createElement("button");
@@ -1046,7 +1066,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     buddyPicker.appendChild(el);
   });
 
-  // Sticker Dock
   const stickerDock = document.getElementById("stickerDock");
   Object.entries(STICKERS).forEach(([key, svg]) => {
     const btn = document.createElement("button");
@@ -1096,48 +1115,100 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     chatLog.scrollTop = chatLog.scrollHeight;
   }
 
-  function animateDiceEl(diceEl, finalVal, onDone) {
+  function animateDiceEl(diceEl, finalVal, gen, onDone) {
     SFX.dice();
     diceEl.classList.add("rolling");
     let ticks = 0;
     const iv = setInterval(() => {
+      if (gen !== animGen) { clearInterval(iv); return; }
       diceEl.textContent = DICE_FACES[1 + Math.floor(Math.random() * 6)];
       ticks += 1;
       if (ticks >= 7) {
         clearInterval(iv);
         diceEl.classList.remove("rolling");
         diceEl.textContent = DICE_FACES[finalVal] || "🎲";
-        if (onDone) onDone();
+        if (onDone && gen === animGen) onDone();
       }
     }, 58);
   }
 
+  function getSeatMap(players) {
+    const map = {};
+    (players || []).forEach((p, idx) => {
+      const s = (typeof p.seat === "number") ? p.seat : idx;
+      map[s] = { ...p, seat: s };
+    });
+    return map;
+  }
+
+  function nextMultiSeat(curSeat) {
+    const seats = (currentData?.players || [])
+      .map((p, i) => (typeof p.seat === "number" ? p.seat : i))
+      .sort((a, b) => a - b);
+    if (seats.length >= 2) {
+      const pos = seats.indexOf(curSeat);
+      return pos >= 0 ? seats[(pos + 1) % seats.length] : seats[0];
+    }
+    return curSeat === 0 ? 1 : 0;
+  }
+
+  function activeSeatSlots() {
+    const seats = (currentData?.players || [])
+      .map((p, i) => (typeof p.seat === "number" ? p.seat : i));
+    const maxS = seats.length ? Math.max(1, ...seats) : 1;
+    return Math.min(4, maxS + 1);
+  }
+
   async function sendGameAction(action, extra = {}) {
+    if (roomGone) return null;
+    const isMove = (action === "state");
+    if (isMove) {
+      if (sendingMove) return null;
+      sendingMove = true;
+    }
     try {
+      const payload = {
+        cid: myCid, name: myName, avatar: myAvatar, action,
+        since: lastMsgId, since_react: lastReactId, ...extra
+      };
+      if (isMove) payload.base_seq = lastSeq;
       const res = await fetch(`/api/games/${GAME_ID}/sync`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cid: myCid, name: myName, avatar: myAvatar, action, since: lastMsgId, since_react: lastReactId, ...extra }),
+        body: JSON.stringify(payload),
       });
+      if (res.status === 404) {
+        roomGone = true; turnText.textContent = "Room Expired";
+        return null;
+      }
       if (!res.ok) return null;
       const data = await res.json();
       applyServerData(data);
       return data;
     } catch (_) { return null; }
+    finally { if (isMove) sendingMove = false; }
   }
 
   async function pollGame() {
-    if (!joined || polling) return;
+    if (!joined || roomGone || polling || sendingMove || document.hidden) return;
     polling = true;
     try {
-      const q = new URLSearchParams({ cid: myCid, name: myName, avatar: myAvatar, since: String(lastMsgId), since_react: String(lastReactId) });
+      const q = new URLSearchParams({
+        cid: myCid, name: myName, avatar: myAvatar,
+        since: String(lastMsgId), since_react: String(lastReactId)
+      });
       const res = await fetch(`/api/games/${GAME_ID}/sync?${q.toString()}`, { cache: "no-store" });
-      if (res.ok) applyServerData(await res.json());
+      if (res.status === 404) {
+        roomGone = true; turnText.textContent = "Room Expired";
+      } else if (res.ok) {
+        applyServerData(await res.json());
+      }
     } catch (_) {} finally { polling = false; }
   }
 
-  function renderPlayers(players, turnSeat) {
-    playersBox.innerHTML = "";
-    mySeat = players.findIndex((p) => p.cid === myCid);
+  function renderPlayers(players, turnSeat, scores) {
+    const me = (players || []).find((p) => p.cid === myCid);
+    mySeat = me ? ((typeof me.seat === "number") ? me.seat : players.indexOf(me)) : -1;
+
     if (mySeat >= 0) {
       let label = `Seat #${mySeat + 1}`;
       if (GAME_TYPE === "chess") label = mySeat === 0 ? "White ♔" : "Black ♚";
@@ -1150,15 +1221,22 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       seatBadge.textContent = "Spectator";
     }
 
-    players.forEach((p, idx) => {
+    const hash = JSON.stringify({ players, turnSeat, scores });
+    if (hash === lastPlayersHash) return;
+    lastPlayersHash = hash;
+
+    playersBox.innerHTML = "";
+    (players || []).forEach((p, idx) => {
+      const sIdx = (typeof p.seat === "number") ? p.seat : idx;
+      const isOnline = p.online !== false;
       const card = document.createElement("div");
-      card.className = "pl-card" + (idx === turnSeat ? " turn" : "");
-      const hasScores = currentData?.state?.scores && currentData.state.scores[idx] !== undefined;
+      card.className = "pl-card" + (sIdx === turnSeat ? " turn" : "") + (isOnline ? "" : " offline");
+      const hasScores = scores && scores[sIdx] !== undefined;
       card.innerHTML = `
-        <div class="pl-av">${BUDDY_MAP[p.avatar] || BUDDY_MAP.mimi}</div>
+        <div class="pl-av" style="border-color:${PLAYER_COLORS[sIdx % 4]}">${BUDDY_MAP[p.avatar] || BUDDY_MAP.mimi}</div>
         <div class="pl-name"></div>
-        ${idx === turnSeat ? `<span class="pl-tag">• ${p.cid === myCid ? "Your Turn" : "Turn"}</span>` : ""}
-        ${hasScores ? `<div class="pl-score">${currentData.state.scores[idx]}</div>` : ""}
+        ${!isOnline ? `<span class="pl-tag off">Offline</span>` : (sIdx === turnSeat ? `<span class="pl-tag">• ${p.cid === myCid ? "Your Turn" : "Turn"}</span>` : "")}
+        ${hasScores ? `<div class="pl-score">${scores[sIdx]}</div>` : ""}
       `;
       card.querySelector(".pl-name").textContent = p.name;
       playersBox.appendChild(card);
@@ -1186,12 +1264,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     });
 
     const st = data.state || {};
-    renderPlayers(data.players || [], st.turn ?? 0);
+    const seatMap = getSeatMap(data.players || []);
+    renderPlayers(data.players || [], st.turn ?? 0, st.scores);
 
     if (st.winner !== null && st.winner !== undefined) {
       if (st.winner === -1) turnText.textContent = "🤝 Draw! Rematch";
       else {
-        const wName = (data.players[st.winner] && data.players[st.winner].name) || `Player ${st.winner + 1}`;
+        const wName = seatMap[st.winner]?.name || `Player ${st.winner + 1}`;
         turnText.textContent = `🏆 ${wName} Wins!`;
         if (!firstLoad && lastWinnerAnnounced !== data.seq) {
           lastWinnerAnnounced = data.seq;
@@ -1201,12 +1280,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     } else {
       lastWinnerAnnounced = null;
       const tIdx = st.turn ?? 0;
-      const tName = (data.players[tIdx] && data.players[tIdx].name) || `Player ${tIdx + 1}`;
+      const tName = seatMap[tIdx]?.name || `Player ${tIdx + 1}`;
       turnText.textContent = (tIdx === mySeat) ? "• Your Turn" : `• ${tName}'s Turn`;
     }
 
     if (data.seq !== lastSeq) {
       lastSeq = data.seq;
+      chessSel = null;
       if (firstLoad) {
         if (st.anim?.id) lastAnimId = st.anim.id;
         if (st.lastShot?.id) lastShotId = st.lastShot.id;
@@ -1229,10 +1309,10 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   function canAct(st) {
-    return !isAnimating && mySeat >= 0 && (st.winner === null || st.winner === undefined) && st.turn === mySeat;
+    return !isAnimating && !sendingMove && mySeat >= 0 && (st.winner === null || st.winner === undefined) && st.turn === mySeat;
   }
 
-  // ==================== 1. TIC-TAC-TOE (Spring Pop + Sound) ====================
+  // ==================== 1. TIC-TAC-TOE ====================
   function renderTTT(st) {
     boardStage.innerHTML = "";
     const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
@@ -1267,13 +1347,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     boardStage.appendChild(wrap);
   }
 
-  // ==================== 2. CONNECT 4 (Gravity Bounce Drop + Sound) ====================
+  // ==================== 2. CONNECT 4 ====================
   function renderC4(st) {
     boardStage.innerHTML = "";
     const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
     if (anim) {
       lastAnimId = anim.id;
-      setTimeout(() => SFX.drop(), 260);
+      const g = animGen;
+      setTimeout(() => { if (g === animGen) SFX.drop(); }, 260);
     }
 
     const wrap = document.createElement("div"); wrap.className = "c4-wrap";
@@ -1331,7 +1412,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     boardStage.appendChild(wrap);
   }
 
-  // ==================== 3. SAANP SEEDHI (Hop + Ladder Climb + Snake Slide) ====================
+  // ==================== 3. SAANP SEEDHI ====================
   const LADDERS = { 4: 25, 13: 46, 33: 49, 42: 63, 50: 69, 62: 81, 74: 92 };
   const SNAKES = { 27: 5, 40: 3, 43: 18, 54: 31, 66: 45, 76: 58, 89: 53, 99: 41 };
   const SNAKE_LIST = Object.entries(SNAKES);
@@ -1354,7 +1435,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.fillText(String(n), x + 4, y + 14);
     }
 
-    // Ladders
     Object.entries(LADDERS).forEach(([a, b]) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
       const dx = p2.x - p1.x, dy = p2.y - p1.y, len = Math.hypot(dx, dy);
@@ -1369,7 +1449,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       }
     });
 
-    // Snakes
     SNAKE_LIST.forEach(([a, b], idx) => {
       const p1 = tileXY(Number(a), S), p2 = tileXY(Number(b), S);
       const mx = (p1.x + p2.x) / 2 + (idx % 2 === 0 ? 26 : -26), my = (p1.y + p2.y) / 2 - 12;
@@ -1384,7 +1463,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.beginPath(); ctx.arc(p1.x - 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.arc(p1.x + 2.5, p1.y - 1.5, 1.5, 0, Math.PI * 2); ctx.fill();
     });
 
-    // Tokens
     for (let i = 0; i < Math.min(4, pCount); i++) {
       let cx, cy, r = 9.5;
       if (overrideTok && overrideTok.p === i) {
@@ -1401,10 +1479,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.fillText(String(i + 1), cx, cy + 3.2);
     }
 
-    // Sparkles
     sparkles.forEach((sp) => {
-      ctx.fillStyle = sp.c;
-      ctx.globalAlpha = sp.a;
+      ctx.fillStyle = sp.c; ctx.globalAlpha = sp.a;
       ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 1;
     });
@@ -1415,7 +1491,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 500; cv.height = 500;
     const ctx = cv.getContext("2d");
     const pos = st.positions || [1, 1, 1, 1];
-    const pCount = Math.max(2, currentData?.players?.length || 2);
+    const pCount = activeSeatSlots();
+    const myGen = animGen;
     boardStage.appendChild(cv);
 
     const strip = document.createElement("div"); strip.className = "action-strip";
@@ -1426,10 +1503,10 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     rollBtn.onclick = () => {
       if (!canAct(st)) return;
       rollBtn.disabled = true;
-      const pTotal = Math.max(2, Math.min(4, currentData.players.length));
+      const rollGen = animGen;
       const d = 1 + Math.floor(Math.random() * 6);
       const from = pos[mySeat] || 1;
-      animateDiceEl(dice, d, () => {
+      animateDiceEl(dice, d, rollGen, () => {
         const npos = [...pos];
         let mid = from + d, nextPos = mid, kind = null;
         let note = `${myName} rolled ${d}`;
@@ -1441,7 +1518,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
           mid = from; nextPos = from; note += " (need exact 100!)";
         }
         const winner = npos[mySeat] === 100 ? mySeat : null;
-        const nextTurn = (d === 6 && winner === null) ? mySeat : ((mySeat + 1) % pTotal);
+        const nextTurn = (d === 6 && winner === null) ? mySeat : nextMultiSeat(mySeat);
         sendGameAction("state", {
           state: { ...st, positions: npos, dice: d, turn: nextTurn, winner, note, anim: { id: Date.now(), p: mySeat, from, mid, to: nextPos, kind, dice: d } }
         });
@@ -1461,6 +1538,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       const off = [[-9,-7],[9,-7],[-9,9],[9,9]][anim.p];
 
       function runHopSteps() {
+        if (myGen !== animGen) return;
         const steps = [];
         for (let n = anim.from; n <= anim.mid; n++) {
           const pt = tileXY(n, 500);
@@ -1469,6 +1547,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         let seg = 0, segStart = performance.now();
         const segDur = 145;
         function frame(now) {
+          if (myGen !== animGen) return;
           const u = Math.min(1, (now - segStart) / segDur);
           const a = steps[seg], b = steps[seg + 1] || a;
           const x = a.x + (b.x - a.x) * u;
@@ -1479,9 +1558,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
           seg += 1;
           if (seg < steps.length - 1) { segStart = performance.now(); requestAnimationFrame(frame); return; }
 
-          // Ladder or Snake Glide
           if (anim.kind === "ladder" || anim.kind === "snake") {
             setTimeout(() => {
+              if (myGen !== animGen) return;
               const p1 = tileXY(anim.mid, 500), p2 = tileXY(anim.to, 500);
               const isLadder = anim.kind === "ladder";
               if (isLadder) SFX.ladder(); else SFX.snake();
@@ -1489,6 +1568,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
               const mx = (p1.x + p2.x) / 2 + (sIdx % 2 === 0 ? 26 : -26), my = (p1.y + p2.y) / 2 - 12;
               const gStart = performance.now(), gDur = isLadder ? 560 : 660;
               function glide(tNow) {
+                if (myGen !== animGen) return;
                 const t = Math.min(1, (tNow - gStart) / gDur);
                 const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
                 let gx, gy;
@@ -1499,7 +1579,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
                   gx = inv * inv * p1.x + 2 * inv * ease * mx + ease * ease * p2.x;
                   gy = inv * inv * p1.y + 2 * inv * ease * my + ease * ease * p2.y;
                 }
-                const sparks = Array.from({ length: 5 }, (_, k) => ({
+                const sparks = Array.from({ length: 5 }, () => ({
                   x: gx + (Math.random() - 0.5) * 26, y: gy + (Math.random() - 0.5) * 26,
                   r: 2.5 + Math.random() * 2.5, c: isLadder ? "#FFD166" : "#F07CA5", a: 1 - t * 0.7
                 }));
@@ -1507,8 +1587,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
                 if (t < 1) requestAnimationFrame(glide);
                 else {
                   drawSnakesCanvas(ctx, pos, pCount);
-                  rollBtn.disabled = !canAct(st);
                   flushPendingRender();
+                  rollBtn.disabled = !canAct(st);
                 }
               }
               requestAnimationFrame(glide);
@@ -1522,15 +1602,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         requestAnimationFrame(frame);
       }
 
-      // Remote player also sees dice tumble before hops!
-      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, runHopSteps);
+      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, myGen, runHopSteps);
       else runHopSteps();
     } else {
       drawSnakesCanvas(ctx, pos, pCount);
     }
   }
 
-  // ==================== 4. LUDO (Dice Tumble + Tile-by-Tile Hop + Capture Flight) ====================
+  // ==================== 4. LUDO ====================
   const LUDO_TRACK = [
     [6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
     [1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
@@ -1568,7 +1647,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
   function ludoMovable(tokens, pIdx, dice) {
     const res = [];
-    tokens[pIdx].forEach((v, ti) => { if ((v === -1 && dice === 6) || (v >= 0 && v + dice <= 56)) res.push(ti); });
+    (tokens[pIdx] || []).forEach((v, ti) => { if ((v === -1 && dice === 6) || (v >= 0 && v + dice <= 56)) res.push(ti); });
     return res;
   }
 
@@ -1656,8 +1735,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     boardStage.innerHTML = "";
     const cv = document.createElement("canvas"); cv.className = "game-cv"; cv.width = 480; cv.height = 480;
     const ctx = cv.getContext("2d");
-    const pTotal = Math.max(2, Math.min(4, currentData?.players?.length || 2));
+    const pTotal = activeSeatSlots();
     const movable = (canAct(st) && st.phase === "move") ? ludoMovable(st.tokens, mySeat, st.dice) : [];
+    const myGen = animGen;
     let hitSpots = [];
     boardStage.appendChild(cv);
 
@@ -1694,7 +1774,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       }
       const winner = ntok[mySeat].every((x) => x === 56) ? mySeat : null;
       const bonus = (diceVal === 6 || capturedList.length > 0 || nextV === 56) && winner === null;
-      const nextTurn = bonus ? mySeat : ((mySeat + 1) % pTotal);
+      const nextTurn = bonus ? mySeat : nextMultiSeat(mySeat);
       const note = capturedList.length ? `${myName} captured a pawn! 💥 Bonus roll!` : (bonus ? `${myName} gets a bonus roll! ✨` : `${myName} moved`);
       sendGameAction("state", {
         state: {
@@ -1707,12 +1787,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     rollBtn.onclick = () => {
       if (!canAct(st) || st.phase !== "roll") return;
       rollBtn.disabled = true;
+      const rollGen = animGen;
       const d = 1 + Math.floor(Math.random() * 6);
-      animateDiceEl(dice, d, () => {
+      animateDiceEl(dice, d, rollGen, () => {
         const mov = ludoMovable(st.tokens, mySeat, d);
         if (mov.length === 0) {
           sendGameAction("state", {
-            state: { ...st, dice: d, phase: "roll", turn: (mySeat + 1) % pTotal, note: `${myName} rolled ${d} (no move)`, anim: { id: Date.now(), p: mySeat, ti: -1, dice: d } }
+            state: { ...st, dice: d, phase: "roll", turn: nextMultiSeat(mySeat), note: `${myName} rolled ${d} (no move)`, anim: { id: Date.now(), p: mySeat, ti: -1, dice: d } }
           });
         } else if (mov.length === 1) {
           executeLudoMove(mov[0], d);
@@ -1725,7 +1806,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     };
 
     cv.onclick = (e) => {
-      if (!hitSpots.length || isAnimating) return;
+      if (!hitSpots.length || isAnimating || sendingMove) return;
       const rect = cv.getBoundingClientRect();
       const x = (e.clientX - rect.left) * (480 / rect.width), y = (e.clientY - rect.top) * (480 / rect.height);
       let best = null, bestD = 34;
@@ -1738,7 +1819,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       lastAnimId = anim.id;
       if (anim.ti === -1) {
         hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
-        if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice);
+        if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, myGen);
         return;
       }
 
@@ -1756,9 +1837,11 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       }
 
       function startHop() {
+        if (myGen !== animGen) return;
         let seg = 0, segStart = performance.now();
         const segDur = anim.from === -1 ? 260 : 140;
         function frame(now) {
+          if (myGen !== animGen) return;
           const u = Math.min(1, (now - segStart) / segDur);
           const a = waypoints[seg], b = waypoints[seg + 1] || a;
           const x = a.x + (b.x - a.x) * u;
@@ -1769,7 +1852,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
           seg += 1;
           if (seg < waypoints.length - 1) { segStart = performance.now(); requestAnimationFrame(frame); return; }
 
-          // Capture Flight Back to Base!
           if (anim.captured && anim.captured.length) {
             SFX.capture();
             const cap = anim.captured[0];
@@ -1778,6 +1860,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
             baseTokens[anim.p][anim.ti] = anim.to;
             const fStart = performance.now(), fDur = 460;
             function flyBack(tNow) {
+              if (myGen !== animGen) return;
               const t = Math.min(1, (tNow - fStart) / fDur);
               const x2 = cFrom.x + (cTo.x - cFrom.x) * t;
               const y2 = cFrom.y + (cTo.y - cFrom.y) * t - Math.sin(t * Math.PI) * 42;
@@ -1803,14 +1886,14 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
         requestAnimationFrame(frame);
       }
 
-      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, startHop);
+      if (anim.p !== mySeat) animateDiceEl(dice, anim.dice || st.dice, myGen, startHop);
       else startHop();
     } else {
       hitSpots = drawLudoBoard(ctx, st.tokens, pTotal, movable, mySeat);
     }
   }
 
-  // ==================== 5. CHESS (Smooth Gliding Piece + Sound) ====================
+  // ==================== 5. CHESS ====================
   const CHESS_GLYPH = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙", k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
   let chessSel = null;
   function isWhiteP(ch) { return ch && ch === ch.toUpperCase(); }
@@ -1875,6 +1958,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     boardStage.innerHTML = "";
     const anim = (st.anim && st.anim.id > lastAnimId) ? st.anim : null;
     if (anim) lastAnimId = anim.id;
+    const myGen = animGen;
 
     const outer = document.createElement("div"); outer.className = "chess-outer";
     const mid = document.createElement("div"); mid.className = "chess-mid";
@@ -1968,7 +2052,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       boardStage.appendChild(n);
     }
 
-    // Smooth Glide Animation for the Moved Chess Piece
     if (anim && fromSqEl && toSqEl && toPieceEl) {
       isAnimating = true;
       const gRect = grid.getBoundingClientRect();
@@ -1985,11 +2068,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
       const dx = tRect.left - fRect.left, dy = tRect.top - fRect.top;
       requestAnimationFrame(() => {
+        if (myGen !== animGen) return;
         fly.style.transform = `translate(${dx}px, ${dy}px) scale(1.12)`;
       });
       setTimeout(() => {
+        if (myGen !== animGen) return;
         if (anim.captured) SFX.capture(); else SFX.chessMove();
-        if (anim.check) setTimeout(() => SFX.check(), 110);
+        if (anim.check) setTimeout(() => { if (myGen === animGen) SFX.check(); }, 110);
         fly.remove();
         toPieceEl.style.visibility = "visible";
         flushPendingRender();
@@ -1997,14 +2082,16 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  // ==================== 6. CARROM (Physics + Wood Clack Sound + Pocket Sparks) ====================
+  // ==================== 6. CARROM ====================
   let carromAnim = null;
   let carromSliderX = 240;
   let activeCarromDrag = null;
 
   window.addEventListener("mousemove", (e) => { if (activeCarromDrag) activeCarromDrag.move(e); });
   window.addEventListener("mouseup", () => { if (activeCarromDrag) activeCarromDrag.end(); });
+  window.addEventListener("touchmove", (e) => { if (activeCarromDrag) activeCarromDrag.move(e); }, { passive: false });
   window.addEventListener("touchend", () => { if (activeCarromDrag) activeCarromDrag.end(); });
+  window.addEventListener("touchcancel", () => { if (activeCarromDrag) activeCarromDrag.end(); });
 
   function drawCarromBoard(ctx, coins, striker, dragPt, pocketRings = []) {
     const S = 480;
@@ -2052,7 +2139,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     });
 
-    // Aim Power Ring + Dashed Guide
     if (dragPt && striker) {
       const dx = striker.x - dragPt.x, dy = striker.y - dragPt.y;
       const dist = Math.min(110, Math.hypot(dx, dy));
@@ -2080,7 +2166,6 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       ctx.fillStyle = "#F07CA5"; ctx.beginPath(); ctx.arc(striker.x, striker.y, 4, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Pocket Sparkle Rings
     pocketRings.forEach((pr) => {
       ctx.strokeStyle = pr.c; ctx.lineWidth = 3 * pr.life; ctx.globalAlpha = pr.life;
       ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2); ctx.stroke();
@@ -2088,7 +2173,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     });
   }
 
-  function runCarromPhysics(cv, startCoins, strikerObj, onSettled) {
+  function runCarromPhysics(cv, startCoins, strikerObj, gen, onSettled) {
     cancelAnimationFrame(carromAnim);
     isAnimating = true;
     const ctx = cv.getContext("2d"), S = 480, minB = 24, maxB = S - 24;
@@ -2101,6 +2186,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     SFX.carromHit(Math.hypot(st.vx, st.vy) * 0.8);
 
     function step() {
+      if (gen !== animGen) { isAnimating = false; return; }
       let moving = false;
       for (const b of all) {
         if (b.pocketed) continue;
@@ -2148,7 +2234,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       if (moving || pocketRings.length > 0) carromAnim = requestAnimationFrame(step);
       else {
         isAnimating = false;
-        onSettled(bodies.map(({vx, vy, ...rest}) => rest), newlyPocketed);
+        if (gen === animGen) onSettled(bodies.map(({vx, vy, ...rest}) => rest), newlyPocketed);
       }
     }
     step();
@@ -2157,7 +2243,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   function animateRemoteCarromShot(shot) {
     const cv = boardStage.querySelector("canvas.game-cv");
     if (!cv) { renderBoard(currentData.state); return; }
-    runCarromPhysics(cv, shot.beforeCoins, { x: shot.sx, y: shot.sy, r: 15, vx: shot.vx, vy: shot.vy }, () => {
+    const g = animGen;
+    runCarromPhysics(cv, shot.beforeCoins, { x: shot.sx, y: shot.sy, r: 15, vx: shot.vx, vy: shot.vy }, g, () => {
       renderBoard(currentData.state);
     });
   }
@@ -2175,7 +2262,8 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     drawCarromBoard(ctx, st.coins, myTurn ? strikerObj : null, null);
 
     function ptFromEv(e) {
-      const rect = cv.getBoundingClientRect(), t = e.touches ? e.touches[0] : e;
+      const rect = cv.getBoundingClientRect();
+      const t = (e.touches && e.touches[0]) ? e.touches[0] : (e.changedTouches && e.changedTouches[0]) ? e.changedTouches[0] : e;
       return { x: (t.clientX - rect.left) * (480 / rect.width), y: (t.clientY - rect.top) * (480 / rect.height) };
     }
     function onMove(e) {
@@ -2187,6 +2275,7 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     function onEnd() {
       if (!dragging) return;
       dragging = false; activeCarromDrag = null;
+      if (!dragPt) { drawCarromBoard(ctx, st.coins, strikerObj, null); return; }
       const dx = strikerObj.x - dragPt.x, dy = strikerObj.y - dragPt.y; dragPt = null;
       const power = Math.min(20, Math.hypot(dx, dy) * 0.19);
       if (power < 1.5) { drawCarromBoard(ctx, st.coins, strikerObj, null); return; }
@@ -2194,8 +2283,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       const beforeCoins = st.coins.map((c) => ({ ...c }));
       const shotObj = { id: Date.now(), shooter: myCid, sx: strikerObj.x, sy: strikerObj.y, vx, vy, beforeCoins };
       lastShotId = shotObj.id;
+      const shotGen = animGen;
 
-      runCarromPhysics(cv, beforeCoins, { x: strikerObj.x, y: strikerObj.y, r: 15, vx, vy }, (finalCoins, pock) => {
+      runCarromPhysics(cv, beforeCoins, { x: strikerObj.x, y: strikerObj.y, r: 15, vx, vy }, shotGen, (finalCoins, pock) => {
         const scores = [...(st.scores || [0, 0])];
         let scoredOwn = false;
         const myCoinType = mySeat === 0 ? "w" : "b";
@@ -2214,9 +2304,9 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
       });
     }
     function onStart(e) {
-      if (!myTurn || isAnimating) return;
+      if (!myTurn || isAnimating || sendingMove) return;
       const p = ptFromEv(e);
-      if (Math.hypot(p.x - strikerObj.x, p.y - strikerObj.y) < 36) {
+      if (Math.hypot(p.x - strikerObj.x, p.y - strikerObj.y) < 38) {
         SFX.click();
         dragging = true; dragPt = p;
         activeCarromDrag = { move: onMove, end: onEnd };
@@ -2225,12 +2315,12 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
 
     cv.addEventListener("mousedown", onStart);
     cv.addEventListener("touchstart", onStart, { passive: true });
-    cv.addEventListener("touchmove", onMove, { passive: false });
     boardStage.appendChild(cv);
 
     const sw = document.createElement("div"); sw.className = "slider-wrap";
     sw.innerHTML = `<span style="font-size:12px;font-weight:800;">Striker Position</span><input type="range" min="100" max="380" value="${carromSliderX}" ${myTurn ? "" : "disabled"} /><span style="font-size:11.5px;color:var(--text-2);font-weight:700;">Pull striker back to shoot</span>`;
     sw.querySelector("input").addEventListener("input", (e) => {
+      if (isAnimating) return;
       carromSliderX = Number(e.target.value); strikerObj.x = carromSliderX;
       drawCarromBoard(ctx, st.coins, myTurn ? strikerObj : null, null);
     });
@@ -2247,7 +2337,13 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
   }
 
   document.getElementById("resetBtn").addEventListener("click", () => {
-    SFX.click(); chessSel = null; isAnimating = false; pendingRenderState = null;
+    SFX.click();
+    animGen += 1; // Cancel any active dice/hop/carrom physics cleanly
+    cancelAnimationFrame(carromAnim);
+    activeCarromDrag = null;
+    chessSel = null;
+    isAnimating = false;
+    pendingRenderState = null;
     sendGameAction("reset");
   });
 
@@ -2268,6 +2364,18 @@ GAME_ROOM_HTML = r"""<!DOCTYPE html>
     setInterval(pollGame, 1000);
   });
   nameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") joinBtn.click(); });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && joined) pollGame();
+  });
+
+  const sendLeave = () => {
+    if (!joined) return;
+    const body = JSON.stringify({ cid: myCid, name: myName, action: "leave" });
+    navigator.sendBeacon(`/api/games/${GAME_ID}/sync`, new Blob([body], { type: "application/json" }));
+  };
+  window.addEventListener("pagehide", sendLeave);
+  window.addEventListener("beforeunload", sendLeave);
 })();
 </script>
 </body>
