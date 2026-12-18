@@ -62,9 +62,10 @@ SERVER_PORT = int(os.environ.get("PORT", "8080"))
 STORAGE_DIR = Path("/tmp/zubi_storage")
 MIN_FREE_DISK_MB = 800
 UPLOAD_CHUNK_LIMIT_MB = 6
-STREAM_RANGE_CAP = 4 * 1024 * 1024  # 4 MB per Range chunk (Vercel safe)
+STREAM_RANGE_CAP = 16 * 1024 * 1024  # 16 MB window (kam buffering + Vercel safe)
+STREAM_WRITE_SIZE = 256 * 1024       # 256 KB instant live streaming chunks
 CHUNK_TIMEOUT = 20.0
-VIEWER_TTL_SEC = 18.0
+VIEWER_TTL_SEC = 45.0                # Mobile screen/fullscreen switch par joined/left spam band
 # ==========================================
 
 bot = Client(
@@ -98,6 +99,15 @@ class MovieRoom:
     status_text: str = "Starting..."
     created_at: float = field(default_factory=time.monotonic)
     task: asyncio.Task | None = None
+    # Multi-Audio Track State
+    v_codec: str = ""
+    pix_fmt: str = ""
+    audio_tracks: list[dict] = field(default_factory=list)   # [{index, label, codec, channels}]
+    audio_index: int = 0
+    audio_ver: int = 1
+    switching_audio: bool = False
+    track_paths: dict[int, Path] = field(default_factory=dict)
+    audio_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # 2-Way Sync State
     playing: bool = False
     position: float = 0.0
@@ -107,7 +117,7 @@ class MovieRoom:
     last_action: str = ""
     last_actor: str = ""
     last_sender: str = ""
-    viewers: dict[str, dict] = field(default_factory=dict)  # cid -> {name, avatar, speaking, seen}
+    viewers: dict[str, dict] = field(default_factory=dict)
     chat_history: list[dict] = field(default_factory=list)
     msg_seq: int = 0
     reactions: list[dict] = field(default_factory=list)
@@ -146,7 +156,16 @@ class MovieRoom:
         if len(self.reactions) > 40:
             del self.reactions[:-40]
 
-    def playable_path(self) -> Path | None:
+    def current_audio_label(self) -> str:
+        if 0 <= self.audio_index < len(self.audio_tracks):
+            return self.audio_tracks[self.audio_index]["label"]
+        return "Default"
+
+    def playable_path(self, track_idx: int | None = None) -> Path | None:
+        idx = self.audio_index if track_idx is None else track_idx
+        tp = self.track_paths.get(idx)
+        if tp and tp.exists():
+            return tp
         if self.ready_path and self.ready_path.exists():
             return self.ready_path
         if self.status == "ready" and self.raw_path.exists():
@@ -172,6 +191,8 @@ class MovieRoom:
             "progress": round(self.progress_pct(), 1),
             "size_str": format_size(size_b),
             "viewers": len(self.viewers),
+            "audio_tracks": len(self.audio_tracks),
+            "audio_label": self.current_audio_label(),
         }
 
 
@@ -266,17 +287,15 @@ class GameRoom:
     state: dict
     created_at: float = field(default_factory=time.monotonic)
     seq: int = 1
-    players: list[dict] = field(default_factory=list)  # [{cid, name, avatar, seen}]
+    players: list[dict] = field(default_factory=list)
     chat: list[dict] = field(default_factory=list)
     msg_seq: int = 0
+    reactions: list[dict] = field(default_factory=list)
+    react_seq: int = 0
 
     def prune_players(self):
         now = time.monotonic()
-        alive = []
-        for p in self.players:
-            if (now - p["seen"]) <= 35.0:
-                alive.append(p)
-        self.players = alive
+        self.players = [p for p in self.players if (now - p["seen"]) <= 35.0]
 
     def touch_player(self, cid: str, name: str, avatar: str) -> bool:
         now = time.monotonic()
@@ -296,6 +315,12 @@ class GameRoom:
         self.chat.append({"id": self.msg_seq, "name": name, "text": text, "sys": is_sys})
         if len(self.chat) > 60:
             del self.chat[:-60]
+
+    def add_reaction(self, sticker: str, sender: str):
+        self.react_seq += 1
+        self.reactions.append({"id": self.react_seq, "sticker": sticker, "sender": sender})
+        if len(self.reactions) > 40:
+            del self.reactions[:-40]
 
     def summary(self) -> dict:
         self.prune_players()
@@ -402,13 +427,14 @@ async def delete_room(room_id: str) -> bool:
         room.task.cancel()
         with suppress(asyncio.CancelledError):
             await room.task
-    for p in (room.raw_path, room.ready_path):
+    paths = [room.raw_path, room.ready_path, *room.track_paths.values()]
+    for p in paths:
         if p:
             with suppress(FileNotFoundError, OSError):
                 p.unlink()
-    tmp_mp4 = STORAGE_DIR / f"{room.room_id}.converting.mp4"
-    with suppress(FileNotFoundError, OSError):
-        tmp_mp4.unlink()
+    for tmp in STORAGE_DIR.glob(f"{room.room_id}.*.tmp.mp4"):
+        with suppress(FileNotFoundError, OSError):
+            tmp.unlink()
     return True
 
 
@@ -474,8 +500,27 @@ async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
         return False
 
 
-# ================= AUTO BROWSER-SAFE MP4 OPTIMIZER =================
-async def probe_codecs(path: Path) -> tuple[str, str, str]:
+# ================= FFPROBE + MULTI-AUDIO BROWSER-SAFE MP4 ENGINE =================
+LANG_MAP = {
+    "hin": "Hindi", "hi": "Hindi",
+    "eng": "English", "en": "English",
+    "tam": "Tamil", "ta": "Tamil",
+    "tel": "Telugu", "te": "Telugu",
+    "mal": "Malayalam", "ml": "Malayalam",
+    "kan": "Kannada", "kn": "Kannada",
+    "ben": "Bengali", "bn": "Bengali",
+    "mar": "Marathi", "mr": "Marathi",
+    "pun": "Punjabi", "pa": "Punjabi",
+    "urd": "Urdu", "ur": "Urdu",
+    "jpn": "Japanese", "ja": "Japanese",
+    "kor": "Korean", "ko": "Korean",
+    "spa": "Spanish", "es": "Spanish",
+    "fre": "French", "fra": "French", "fr": "French",
+    "und": "Audio",
+}
+
+
+async def probe_media_info(path: Path) -> dict:
     proc = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "quiet", "-print_format", "json", "-show_streams", str(path),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -485,16 +530,132 @@ async def probe_codecs(path: Path) -> tuple[str, str, str]:
     except asyncio.TimeoutError:
         with suppress(ProcessLookupError):
             proc.kill()
-        return "", "", ""
+        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
     if proc.returncode != 0 or not stdout:
-        return "", "", ""
+        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
     try:
         data = json.loads(stdout.decode("utf-8", errors="ignore"))
     except json.JSONDecodeError:
-        return "", "", ""
-    v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
-    a = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), None)
-    return (v or {}).get("codec_name", ""), (v or {}).get("pix_fmt", ""), (a or {}).get("codec_name", "")
+        return {"v_codec": "", "pix_fmt": "", "audio_tracks": []}
+
+    streams = data.get("streams", [])
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    a_streams = [s for s in streams if s.get("codec_type") == "audio"]
+
+    tracks = []
+    for idx, s in enumerate(a_streams):
+        tags = s.get("tags") or {}
+        raw_lang = (tags.get("language") or "").strip().lower()
+        lang_name = LANG_MAP.get(raw_lang, raw_lang.upper() if raw_lang else "")
+        title = (tags.get("title") or "").strip()
+        codec = (s.get("codec_name") or "").lower()
+        ch = int(s.get("channels") or 2)
+        ch_lbl = "5.1" if ch >= 6 else ("Stereo" if ch == 2 else f"{ch}ch")
+
+        if title and lang_name and lang_name.lower() not in title.lower():
+            base_lbl = f"{lang_name} • {title[:18]}"
+        elif title:
+            base_lbl = title[:24]
+        elif lang_name and lang_name != "Audio":
+            base_lbl = lang_name
+        else:
+            base_lbl = f"Track {idx + 1}"
+
+        label = f"{base_lbl} ({ch_lbl})"
+        tracks.append({"index": idx, "label": label, "codec": codec, "channels": ch})
+
+    return {
+        "v_codec": (v or {}).get("codec_name", ""),
+        "pix_fmt": (v or {}).get("pix_fmt", ""),
+        "audio_tracks": tracks,
+    }
+
+
+async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
+    """
+    Selected audio track (track_idx) ke saath browser-safe stereo AAC + faststart MP4 banata hai.
+    Timestamp glitches (+genpts) aur 5.1 stall issues bhi fix karta hai.
+    """
+    existing = room.track_paths.get(track_idx)
+    if existing and existing.exists():
+        return existing
+
+    if not room.raw_path.exists():
+        if room.ready_path and room.ready_path.exists():
+            return room.ready_path
+        raise FileNotFoundError("Original multi-audio source file disk par nahi hai.")
+
+    ext = room.raw_path.suffix.lower()
+    is_h264 = room.v_codec == "h264" and room.pix_fmt in ("yuv420p", "yuvj420p", "")
+    track_meta = room.audio_tracks[track_idx] if track_idx < len(room.audio_tracks) else {}
+    a_codec = track_meta.get("codec", "")
+    a_ch = int(track_meta.get("channels") or 2)
+    is_stereo_ok = a_codec in ("aac", "mp3", "") and a_ch <= 2
+
+    # Single-track direct browser-ready MP4 -> zero conversion
+    if len(room.audio_tracks) <= 1 and ext in (".mp4", ".m4v") and is_h264 and is_stereo_ok:
+        room.track_paths[track_idx] = room.raw_path
+        return room.raw_path
+
+    raw_size = room.raw_path.stat().st_size
+    if free_disk_bytes() < raw_size + (400 * 1024 * 1024):
+        await ensure_disk_space(raw_size + (400 * 1024 * 1024), keep_room_id=room.room_id)
+    if free_disk_bytes() < raw_size + (300 * 1024 * 1024):
+        room.track_paths[track_idx] = room.raw_path
+        return room.raw_path
+
+    tmp_out = STORAGE_DIR / f"{room.room_id}.t{track_idx}.tmp.mp4"
+    final_out = STORAGE_DIR / f"{room.room_id}.t{track_idx}.mp4"
+    audio_map = f"0:a:{track_idx}?"
+
+    if is_h264:
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-fflags", "+genpts+discardcorrupt",
+            "-err_detect", "ignore_err",
+            "-i", str(room.raw_path),
+            "-map", "0:v:0", "-map", audio_map,
+            "-c:v", "copy",
+            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
+            "-af", "aresample=async=1:first_pts=0",
+            "-avoid_negative_ts", "make_zero",
+            "-video_track_timescale", "90000",
+            "-max_muxing_queue_size", "4096",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ]
+    else:
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-fflags", "+genpts+discardcorrupt",
+            "-err_detect", "ignore_err",
+            "-i", str(room.raw_path),
+            "-map", "0:v:0", "-map", audio_map,
+            "-vf", "scale=-2:'min(1080,trunc(ih/2)*2)'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+            "-pix_fmt", "yuv420p", "-threads", "4",
+            "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
+            "-af", "aresample=async=1:first_pts=0",
+            "-avoid_negative_ts", "make_zero",
+            "-max_muxing_queue_size", "4096",
+            "-movflags", "+faststart",
+            str(tmp_out),
+        ]
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+    )
+    await proc.communicate()
+
+    if proc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 0:
+        os.replace(tmp_out, final_out)
+        room.track_paths[track_idx] = final_out
+        return final_out
+
+    with suppress(FileNotFoundError, OSError):
+        tmp_out.unlink()
+    room.track_paths[track_idx] = room.raw_path
+    return room.raw_path
 
 
 async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = None):
@@ -503,64 +664,35 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
             room.status = "error"
             room.status_text = "File save nahi hui."
             return
-        room.status = "optimizing"
-        room.status_text = "Checking browser codec..."
-        v_codec, pix_fmt, a_codec = await probe_codecs(room.raw_path)
-        ext = room.raw_path.suffix.lower()
-        is_h264 = v_codec == "h264" and pix_fmt in ("yuv420p", "yuvj420p", "")
-        is_browser_audio = a_codec in ("aac", "mp3", "")
 
-        if ext in (".mp4", ".m4v") and is_h264 and is_browser_audio:
-            room.ready_path = room.raw_path
+        room.status = "optimizing"
+        room.status_text = "Detecting video & audio tracks..."
+        info = await probe_media_info(room.raw_path)
+        room.v_codec = info["v_codec"]
+        room.pix_fmt = info["pix_fmt"]
+        room.audio_tracks = info["audio_tracks"]
+        room.audio_index = 0
+
+        track_cnt = len(room.audio_tracks)
+        room.status_text = (
+            f"Fixing MP4 ({track_cnt} audio tracks found)..."
+            if track_cnt > 1
+            else "Preparing browser MP4..."
+        )
+
+        async with room.audio_lock:
+            out_path = await build_track_mp4(room, 0)
+            room.ready_path = out_path
+            room.total_bytes = out_path.stat().st_size
+            room.done_bytes = room.total_bytes
+
+            # Single-audio movie par raw file hata kar SSD bachao; multi-audio par raw rakho taaki audio switch ho sake!
+            if track_cnt <= 1 and out_path != room.raw_path:
+                with suppress(FileNotFoundError, OSError):
+                    room.raw_path.unlink()
+
             room.status = "ready"
             room.status_text = "Ready"
-        else:
-            raw_size = room.raw_path.stat().st_size
-            if free_disk_bytes() < raw_size + (400 * 1024 * 1024):
-                room.ready_path = room.raw_path
-                room.status = "ready"
-                room.status_text = "Ready"
-            else:
-                tmp_out = STORAGE_DIR / f"{room.room_id}.converting.mp4"
-                final_out = STORAGE_DIR / f"{room.room_id}.ready.mp4"
-                if is_h264:
-                    room.status_text = "Fixing MKV/Audio -> MP4..."
-                    cmd = [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                        "-i", str(room.raw_path), "-map", "0:v:0", "-map", "0:a:0?",
-                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2",
-                        "-movflags", "+faststart", str(tmp_out),
-                    ]
-                else:
-                    room.status_text = f"Converting {v_codec or 'video'} -> MP4..."
-                    cmd = [
-                        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                        "-i", str(room.raw_path), "-map", "0:v:0", "-map", "0:a:0?",
-                        "-vf", "scale=-2:'min(1080,trunc(ih/2)*2)'",
-                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                        "-pix_fmt", "yuv420p", "-threads", "4",
-                        "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-                        "-movflags", "+faststart", str(tmp_out),
-                    ]
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-                )
-                await proc.communicate()
-                if proc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 0:
-                    os.replace(tmp_out, final_out)
-                    with suppress(FileNotFoundError, OSError):
-                        room.raw_path.unlink()
-                    room.ready_path = final_out
-                    room.total_bytes = final_out.stat().st_size
-                    room.done_bytes = room.total_bytes
-                    room.status = "ready"
-                    room.status_text = "Ready"
-                else:
-                    with suppress(FileNotFoundError, OSError):
-                        tmp_out.unlink()
-                    room.ready_path = room.raw_path
-                    room.status = "ready"
-                    room.status_text = "Ready"
 
         if notify_msg:
             text, kb = build_room_reply(room)
@@ -574,7 +706,32 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         room.status_text = f"Error: {str(exc)[:80]}"
         if notify_msg:
             with suppress(Exception):
-                await notify_msg.edit(f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>")
+                await notify_msg.edit(
+                    f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>"
+                )
+
+
+async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host") -> tuple[bool, str]:
+    if not room.audio_tracks:
+        return False, "Is movie me switch karne ke liye extra audio track nahi hai."
+    if target_idx < 0 or target_idx >= len(room.audio_tracks):
+        return False, f"1 se {len(room.audio_tracks)} ke beech track select karo."
+    if target_idx == room.audio_index and target_idx in room.track_paths:
+        return True, f"Already on {room.current_audio_label()}"
+
+    async with room.audio_lock:
+        room.switching_audio = True
+        try:
+            out_path = await build_track_mp4(room, target_idx)
+            room.audio_index = target_idx
+            room.ready_path = out_path
+            room.audio_ver += 1
+            room.add_chat("", f"🔊 {actor} switched audio to {room.current_audio_label()}", is_sys=True)
+            return True, room.current_audio_label()
+        except Exception as exc:
+            return False, str(exc)[:100]
+        finally:
+            room.switching_audio = False
 
 
 # ================= BACKGROUND DOWNLOADERS =================
@@ -716,7 +873,132 @@ async def start_tunnel_manager():
         await asyncio.wait_for(ready_event.wait(), timeout=25.0)
 
 
-# ================= WEB & API HANDLERS (MOVIES + GAMES) =================
+# ================= AUTO-INJECTED AUDIO SWITCHER + UNSTICK SCRIPT FOR PLAYER =================
+PLAYER_AUDIO_ADDON = r"""
+<script>
+(() => {
+  const ROOM_ID = "__ROOM_ID__";
+  const video = document.getElementById("player");
+  const topBtns = document.querySelector(".top-btns");
+  const toastEl = document.getElementById("toast");
+  if (!video || !topBtns) return;
+
+  let curAudioVer = 0;
+  let curAudioIdx = 0;
+  let audioSel = null;
+  let switching = false;
+
+  function showMsg(txt) {
+    if (!toastEl) return;
+    toastEl.textContent = txt;
+    toastEl.classList.add("show");
+    setTimeout(() => toastEl.classList.remove("show"), 2600);
+  }
+
+  function applyTrackReload(newIdx, label) {
+    const t = video.currentTime || 0;
+    const wasPlaying = !video.paused;
+    curAudioIdx = newIdx;
+    if (audioSel) audioSel.value = String(newIdx);
+    video.src = `/media/${ROOM_ID}?a=${newIdx}&v=${curAudioVer}`;
+    video.addEventListener("loadedmetadata", () => {
+      try { video.currentTime = t; } catch (_) {}
+      if (wasPlaying) video.play().catch(() => {});
+      showMsg(`🔊 Audio: ${label}`);
+    }, { once: true });
+    video.load();
+  }
+
+  async function refreshAudioInfo(isInit = false) {
+    try {
+      const res = await fetch(`/api/audio/${ROOM_ID}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const d = await res.json();
+      const tracks = d.tracks || [];
+
+      if (tracks.length > 1 && !audioSel) {
+        audioSel = document.createElement("select");
+        audioSel.title = "Change Audio Track";
+        audioSel.style.cssText =
+          "height:33px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;" +
+          "font-family:inherit;background:var(--surface);color:var(--text);" +
+          "border:1.5px solid var(--border-strong);outline:none;cursor:pointer;max-width:148px;";
+        tracks.forEach((tr) => {
+          const opt = document.createElement("option");
+          opt.value = String(tr.index);
+          opt.textContent = "🔊 " + tr.label;
+          audioSel.appendChild(opt);
+        });
+        audioSel.value = String(d.audio_index || 0);
+        audioSel.addEventListener("change", async () => {
+          if (switching) return;
+          const idx = Number(audioSel.value);
+          switching = true;
+          audioSel.disabled = true;
+          showMsg("🔊 Switching audio track (5-12s)...");
+          try {
+            const name = localStorage.getItem("zubi_name") || "Bestie";
+            const r = await fetch(`/api/audio/${ROOM_ID}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ index: idx, actor: name }),
+            });
+            const out = await r.json();
+            if (r.ok && out.ok) {
+              curAudioVer = out.audio_ver;
+              applyTrackReload(out.audio_index, out.label);
+            } else {
+              showMsg(out.error || "Audio switch failed");
+              audioSel.value = String(curAudioIdx);
+            }
+          } catch (_) {
+            showMsg("Audio switch error");
+            audioSel.value = String(curAudioIdx);
+          } finally {
+            switching = false;
+            audioSel.disabled = false;
+          }
+        });
+        topBtns.prepend(audioSel);
+      }
+
+      if (isInit) {
+        curAudioVer = d.audio_ver || 1;
+        curAudioIdx = d.audio_index || 0;
+        if (audioSel) audioSel.value = String(curAudioIdx);
+      } else if (!switching && d.audio_ver && d.audio_ver > curAudioVer) {
+        curAudioVer = d.audio_ver;
+        applyTrackReload(d.audio_index || 0, d.label || "Audio");
+      }
+    } catch (_) {}
+  }
+
+  refreshAudioInfo(true);
+  setInterval(() => refreshAudioInfo(false), 3500);
+
+  // Auto-Unstick Watchdog (corrupt frame par 7s freeze -> +2s nudge)
+  let lastT = -1, stuck = 0;
+  setInterval(() => {
+    if (video.paused || video.seeking) { stuck = 0; lastT = video.currentTime; return; }
+    if (Math.abs(video.currentTime - lastT) < 0.05) {
+      stuck += 1;
+      if (stuck >= 7 && video.readyState >= 2) {
+        stuck = 0;
+        try { video.currentTime = Math.min(video.duration || 1e9, video.currentTime + 2.0); } catch (_) {}
+        video.play().catch(() => {});
+        showMsg("Skipped stuck frame (+2s)");
+      }
+    } else {
+      stuck = 0;
+      lastT = video.currentTime;
+    }
+  }, 1000);
+})();
+</script>
+"""
+
+
+# ================= WEB & API HANDLERS (MOVIES + AUDIO + GAMES) =================
 async def home_page_handler(_request: web.Request):
     return web.Response(text=HOME_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -769,13 +1051,14 @@ async def api_delete_game(request: web.Request):
     return web.Response(status=404, text="Game not found")
 
 
-def _game_payload(gr: GameRoom, since_msg: int = 0) -> dict:
+def _game_payload(gr: GameRoom, since_msg: int = 0, since_react: int = 0) -> dict:
     gr.prune_players()
     return {
         "seq": gr.seq,
         "state": gr.state,
         "players": [{"cid": p["cid"], "name": p["name"], "avatar": p["avatar"]} for p in gr.players],
         "messages": [m for m in gr.chat if m["id"] > since_msg],
+        "reactions": [r for r in gr.reactions if r["id"] > since_react],
     }
 
 
@@ -791,9 +1074,15 @@ async def api_game_sync_get(request: web.Request):
         since_msg = int(request.query.get("since", "0"))
     except ValueError:
         since_msg = 0
+    try:
+        since_react = int(request.query.get("since_react", "0"))
+    except ValueError:
+        since_react = 0
     if cid:
         gr.touch_player(cid, name, avatar)
-    return web.json_response(_game_payload(gr, since_msg), headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        _game_payload(gr, since_msg, since_react), headers={"Cache-Control": "no-store"}
+    )
 
 
 async def api_game_sync_post(request: web.Request):
@@ -811,11 +1100,12 @@ async def api_game_sync_post(request: web.Request):
     avatar = str(data.get("avatar") or "mimi").strip()[:12]
     action = str(data.get("action") or "").strip()
     since_msg = int(data.get("since") or 0)
+    since_react = int(data.get("since_react") or 0)
 
     if cid:
         added = gr.touch_player(cid, name, avatar)
         if action == "join" and added:
-            gr.add_chat("", f"{name} joined the game 🎀", is_sys=True)
+            gr.add_chat("", f"{name} joined the table 🎀", is_sys=True)
 
     if action == "state" and isinstance(data.get("state"), dict):
         gr.state = data["state"]
@@ -831,8 +1121,54 @@ async def api_game_sync_post(request: web.Request):
         txt = str(data.get("text") or "").strip()[:200]
         if txt:
             gr.add_chat(name, txt, is_sys=False)
+    elif action == "react":
+        stk = str(data.get("sticker") or "").strip()[:16]
+        if stk:
+            gr.add_reaction(stk, cid)
 
-    return web.json_response(_game_payload(gr, since_msg), headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        _game_payload(gr, since_msg, since_react), headers={"Cache-Control": "no-store"}
+    )
+
+
+async def api_audio_get(request: web.Request):
+    room = rooms.get(request.match_info["room_id"])
+    if not room:
+        return web.Response(status=404, text="Room not found")
+    return web.json_response(
+        {
+            "audio_index": room.audio_index,
+            "audio_ver": room.audio_ver,
+            "label": room.current_audio_label(),
+            "switching": room.switching_audio,
+            "tracks": [{"index": t["index"], "label": t["label"]} for t in room.audio_tracks],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def api_audio_post(request: web.Request):
+    room = rooms.get(request.match_info["room_id"])
+    if not room:
+        return web.Response(status=404, text="Room not found")
+    try:
+        data = await request.json()
+        idx = int(data.get("index", 0))
+        actor = str(data.get("actor") or "Bestie").strip()[:18]
+    except Exception:
+        return web.json_response({"ok": False, "error": "Invalid request"}, status=400)
+
+    ok, msg = await switch_room_audio(room, idx, actor=actor)
+    if not ok:
+        return web.json_response({"ok": False, "error": msg}, status=400)
+    return web.json_response(
+        {
+            "ok": True,
+            "audio_index": room.audio_index,
+            "audio_ver": room.audio_ver,
+            "label": msg,
+        }
+    )
 
 
 async def api_list_rooms(_request: web.Request):
@@ -960,38 +1296,49 @@ async def room_page_handler(request: web.Request):
         )
     p = room.playable_path()
     size_str = format_size(p.stat().st_size if p and p.exists() else room.total_bytes)
+    addon = PLAYER_AUDIO_ADDON.replace("__ROOM_ID__", html.escape(room.room_id))
     page = (
-        PLAYER_HTML.replace("__TITLE__", html.escape(room.title))
+        PLAYER_HTML.replace('preload="metadata"', 'preload="auto"')
+        .replace("__TITLE__", html.escape(room.title))
         .replace("__SIZE__", html.escape(size_str))
         .replace("__ROOM_ID__", html.escape(room.room_id))
+        .replace("</body>", addon + "\n</body>")
     )
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
-def _pread_range_sync(path: Path, start: int, length: int) -> bytes:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        return os.pread(fd, length, start)
-    finally:
-        os.close(fd)
+def _pread_fd_sync(fd: int, start: int, length: int) -> bytes:
+    return os.pread(fd, length, start)
 
 
 async def media_file_handler(request: web.Request):
     room = rooms.get(request.match_info["room_id"])
     if not room:
         return web.Response(status=404, text="Movie not found")
-    path = room.playable_path()
+
+    raw_a = request.query.get("a")
+    track_idx = int(raw_a) if (raw_a and raw_a.isdigit()) else None
+    path = room.playable_path(track_idx=track_idx)
     if not path or not path.exists():
         return web.Response(status=404, text="Movie not ready")
+
     file_size = path.stat().st_size
     mime = "video/webm" if path.suffix.lower() == ".webm" else "video/mp4"
+
     if request.method == "HEAD":
         return web.Response(
             status=200,
-            headers={"Content-Type": mime, "Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+            headers={
+                "Content-Type": mime,
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(file_size),
+                "Cache-Control": "public, max-age=3600",
+            },
         )
+
     range_header = request.headers.get("Range")
-    start, end = 0, min(file_size - 1, STREAM_RANGE_CAP - 1)
+    start = 0
+    end = min(file_size - 1, STREAM_RANGE_CAP - 1)
     if range_header:
         m = re.match(r"bytes=(\d+)-(\d*)", range_header)
         if m:
@@ -1000,18 +1347,38 @@ async def media_file_handler(request: web.Request):
             if start >= file_size or start > req_end:
                 return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
             end = min(req_end, start + STREAM_RANGE_CAP - 1)
-    data = await asyncio.to_thread(_pread_range_sync, path, start, end - start + 1)
-    return web.Response(
+
+    total_len = end - start + 1
+    resp = web.StreamResponse(
         status=206,
-        body=data,
         headers={
             "Content-Type": mime,
             "Accept-Ranges": "bytes",
-            "Content-Range": f"bytes {start}-{start + len(data) - 1}/{file_size}",
-            "Content-Length": str(len(data)),
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Content-Length": str(total_len),
             "Cache-Control": "public, max-age=3600",
         },
     )
+    await resp.prepare(request)
+
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        cur = start
+        remaining = total_len
+        while remaining > 0:
+            to_read = min(STREAM_WRITE_SIZE, remaining)
+            chunk = await asyncio.to_thread(_pread_fd_sync, fd, cur, to_read)
+            if not chunk:
+                break
+            await resp.write(chunk)
+            cur += len(chunk)
+            remaining -= len(chunk)
+    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError, OSError):
+        pass
+    finally:
+        with suppress(OSError):
+            os.close(fd)
+    return resp
 
 
 def _room_sync_payload(room: MovieRoom, since_msg: int = 0, since_react: int = 0) -> dict:
@@ -1023,6 +1390,8 @@ def _room_sync_payload(room: MovieRoom, since_msg: int = 0, since_react: int = 0
         "last_action": room.last_action,
         "last_actor": room.last_actor,
         "last_sender": room.last_sender,
+        "audio_index": room.audio_index,
+        "audio_ver": room.audio_ver,
         "viewers": room.viewer_objects(),
         "messages": [m for m in room.chat_history if m["id"] > since_msg],
         "reactions": [r for r in room.reactions if r["id"] > since_react],
@@ -1158,22 +1527,60 @@ def render_main_menu_text() -> str:
     )
 
 
-def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup | None]:
+def build_audio_menu(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
+    lines = []
+    rows = []
+    for t in room.audio_tracks:
+        mark = "✅ " if t["index"] == room.audio_index else ""
+        lines.append(f"<b>{t['index'] + 1}.</b> <code>{mark}{html.escape(t['label'])}</code>")
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{'✅ ' if t['index'] == room.audio_index else '🔊 '}{t['label']}",
+                    callback_data=f"zb_seta_{room.room_id}_{t['index']}",
+                )
+            ]
+        )
+    if not lines:
+        lines.append("<code>Is movie me sirf 1 default audio track hai.</code>")
+    rows.append(
+        [
+            InlineKeyboardButton("◀️ Movie Rooms", callback_data="zb_rooms"),
+            InlineKeyboardButton("📋 Panel", callback_data="zb_home"),
+        ]
+    )
+    text = (
+        f"<b>🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋs • {html.escape(room.title[:32])}</b>\n"
+        f"<blockquote>" + "\n".join(lines) + "</blockquote>\n"
+        "<i>Kisi bhi track par tap karo — 5-12s me change hokar player me live switch ho jayega!</i>"
+    )
+    return text, InlineKeyboardMarkup(rows)
+
+
+def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
     base = get_public_base()
     link = f"{base}/room/{room.room_id}"
+    audio_info = (
+        f"{room.current_audio_label()} ({len(room.audio_tracks)} tracks)"
+        if len(room.audio_tracks) > 1
+        else room.current_audio_label()
+    )
     text = (
         "<b>🎀 ᴢᴜʙɪ ᴄᴏᴢʏ ʀᴏᴏᴍ ʀᴇᴀᴅʏ</b>\n"
         f"<blockquote>"
         f"<b>◈ Movie :</b> <code>{html.escape(room.title)}</code>\n"
         f"<b>◈ Size :</b> <code>{format_size(room.total_bytes)}</code>\n"
-        f"<b>◈ Status :</b> <code>{html.escape(room.status_text)}</code>\n"
+        f"<b>◈ Audio :</b> <code>{html.escape(audio_info)}</code>\n"
         f"<b>◈ Link :</b> <code>{html.escape(link)}</code>"
         f"</blockquote>\n"
-        "<i>Link dost ko bhej do — koi bhi play/pause ya aage-peeche karega toh dono ka sync chalega!</i>"
+        "<i>Link dost ko bhej do — koi bhi play/pause, seek ya audio change karega toh dono ka sync chalega!</i>"
     )
     rows = []
     if base.startswith("https://"):
         rows.append([InlineKeyboardButton("🎀 Open Cozy Room", url=link)])
+    if len(room.audio_tracks) > 1:
+        rows.append([InlineKeyboardButton("🔊 Change Audio Track", callback_data=f"zb_aud_{room.room_id}")])
+    if base.startswith("https://"):
         rows.append([InlineKeyboardButton("🌐 Zubi Home", url=base), InlineKeyboardButton("🎮 Games", url=f"{base}/games")])
     rows.append([InlineKeyboardButton("📋 Control Panel", callback_data="zb_home")])
     return text, InlineKeyboardMarkup(rows)
@@ -1202,6 +1609,26 @@ async def start_tg_save_job(target: Message, status_msg: Message):
 @bot.on_message(filters.command(["start", "menu", "help", "site", "web"], prefixes=["/", "!"], case_sensitive=False))
 async def start_command(_, message: Message):
     await message.reply(render_main_menu_text(), reply_markup=build_main_menu_kb())
+
+
+@bot.on_message(filters.command("audio", prefixes=["/", "!"], case_sensitive=False))
+async def audio_command(_, message: Message):
+    if not rooms:
+        return await message.reply("<blockquote><code>Abhi Zubi me koi saved movie nahi hai.</code></blockquote>")
+    # Latest saved movie pick karo (ya /audio <track_number>)
+    room = next(reversed(rooms.values()))
+    if len(message.command) >= 2 and message.command[1].isdigit():
+        pick = int(message.command[1]) - 1
+        actor = message.from_user.first_name if message.from_user else "Host"
+        wait_msg = await message.reply("<blockquote><code>🔊 Audio track switch kar raha hoon (5-12s)...</code></blockquote>")
+        ok, info = await switch_room_audio(room, pick, actor=actor)
+        if ok:
+            text, kb = build_audio_menu(room)
+            return await wait_msg.edit(f"<b>✅ Audio Switched: {html.escape(info)}</b>\n\n" + text, reply_markup=kb)
+        return await wait_msg.edit(f"<blockquote><code>{html.escape(info)}</code></blockquote>")
+
+    text, kb = build_audio_menu(room)
+    await message.reply(text, reply_markup=kb)
 
 
 @bot.on_message(filters.command("games", prefixes=["/", "!"], case_sensitive=False))
@@ -1340,6 +1767,7 @@ async def clearall_command(_, message: Message):
 async def zubi_panel_callbacks(_, query: CallbackQuery):
     data = query.data
     uid = query.from_user.id if query.from_user else None
+    actor = query.from_user.first_name if query.from_user else "Host"
     base = get_public_base()
 
     if data == "zb_home":
@@ -1362,9 +1790,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             f"</blockquote>"
         )
         kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("↻ Refresh", callback_data="zb_status"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]
-            ]
+            [[InlineKeyboardButton("↻ Refresh", callback_data="zb_status"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]
         )
         with suppress(MessageNotModified):
             await query.message.edit_text(text, reply_markup=kb)
@@ -1390,15 +1816,17 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             text = "<b>🎬 ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi movie saved nahi hai.\nDM me movie forward karo ya website se upload karo!</code></blockquote>"
             kb = InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Back", callback_data="zb_home")]])
         else:
-            lines = []
-            rows = []
+            lines, rows = [], []
             for idx, r in enumerate(rooms.values(), 1):
                 link = f"{base}/room/{r.room_id}"
-                lines.append(f"<b>{idx}.</b> <code>{html.escape(r.title[:34])}</code> [{r.status_text}]\n   └ <code>{link}</code>")
+                aud = f" • 🔊 {r.current_audio_label()}" if len(r.audio_tracks) > 1 else ""
+                lines.append(f"<b>{idx}.</b> <code>{html.escape(r.title[:30])}</code> [{r.status_text}{aud}]\n   └ <code>{link}</code>")
                 row = []
                 if base.startswith("https://"):
                     row.append(InlineKeyboardButton(f"▶ Open #{idx}", url=link))
-                row.append(InlineKeyboardButton(f"🗑 Del #{idx}", callback_data=f"zb_delm_{r.room_id}"))
+                if len(r.audio_tracks) > 1:
+                    row.append(InlineKeyboardButton(f"🔊 Audio #{idx}", callback_data=f"zb_aud_{r.room_id}"))
+                row.append(InlineKeyboardButton(f"🗑 #{idx}", callback_data=f"zb_delm_{r.room_id}"))
                 rows.append(row)
             rows.append([InlineKeyboardButton("↻ Refresh", callback_data="zb_rooms"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")])
             text = "<b>🎬 ᴀᴄᴛɪᴠᴇ ᴢᴜʙɪ ᴍᴏᴠɪᴇ ʀᴏᴏᴍs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
@@ -1407,11 +1835,40 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             await query.message.edit_text(text, reply_markup=kb)
         return await query.answer()
 
+    if data.startswith("zb_aud_"):
+        rid = data[7:]
+        room = rooms.get(rid)
+        if not room:
+            return await query.answer("Movie room nahi mila.", show_alert=True)
+        text, kb = build_audio_menu(room)
+        with suppress(MessageNotModified):
+            await query.message.edit_text(text, reply_markup=kb)
+        return await query.answer()
+
+    if data.startswith("zb_seta_"):
+        parts = data.split("_")
+        if len(parts) < 4:
+            return await query.answer("Invalid track")
+        rid, idx_str = parts[2], parts[3]
+        room = rooms.get(rid)
+        if not room or not idx_str.isdigit():
+            return await query.answer("Room nahi mila.", show_alert=True)
+        await query.answer("🔊 Switching audio track (5-12s)...")
+        with suppress(MessageNotModified):
+            await query.message.edit_text(
+                f"<b>🔊 sᴡɪᴛᴄʜɪɴɢ ᴀᴜᴅɪᴏ...</b>\n<blockquote><code>{html.escape(room.title[:40])}\nNaya audio track prepare ho raha hai (5-12s)...</code></blockquote>"
+            )
+        ok, info = await switch_room_audio(room, int(idx_str), actor=actor)
+        text, kb = build_audio_menu(room)
+        prefix = f"<b>✅ Active Audio: {html.escape(info)}</b>\n\n" if ok else f"<b>⚠️ {html.escape(info)}</b>\n\n"
+        with suppress(MessageNotModified):
+            await query.message.edit_text(prefix + text, reply_markup=kb)
+        return
+
     if data.startswith("zb_delm_"):
         if not is_owner(uid):
             return await query.answer("Sirf Owner delete kar sakta hai.", show_alert=True)
-        rid = data[8:]
-        await delete_room(rid)
+        await delete_room(data[8:])
         await query.answer("Movie deleted")
         query.data = "zb_rooms"
         return await zubi_panel_callbacks(_, query)
@@ -1498,9 +1955,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         if not is_owner(uid):
             return await query.answer("Sirf Owner clear kar sakta hai.", show_alert=True)
         kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("✅ Yes, Clear All", callback_data="zb_clear_yes"), InlineKeyboardButton("✕ Cancel", callback_data="zb_home")]
-            ]
+            [[InlineKeyboardButton("✅ Yes, Clear All", callback_data="zb_clear_yes"), InlineKeyboardButton("✕ Cancel", callback_data="zb_home")]]
         )
         with suppress(MessageNotModified):
             await query.message.edit_text(
@@ -1566,6 +2021,8 @@ async def start_web_server() -> web.AppRunner:
     app.router.add_post("/api/import_url", api_import_url)
     app.router.add_get("/api/sync/{room_id}", api_sync_get)
     app.router.add_post("/api/sync/{room_id}", api_sync_post)
+    app.router.add_get("/api/audio/{room_id}", api_audio_get)
+    app.router.add_post("/api/audio/{room_id}", api_audio_post)
     # Multiplayer Games Pages & APIs
     app.router.add_get("/games", games_lobby_handler)
     app.router.add_get("/game/{game_id}", game_room_page_handler)
@@ -1587,6 +2044,7 @@ async def register_commands():
         BotCommand("start", "Zubi Button Control Panel kholein"),
         BotCommand("menu", "Zubi Control Panel buttons dekhein"),
         BotCommand("watch", "Telegram link ya direct URL ko Zubi me save karein"),
+        BotCommand("audio", "Dual-audio movie ka audio track change karein"),
         BotCommand("games", "Ludo, Chess, Carrom, Saanp Seedhi room banayein"),
         BotCommand("setdomain", "Permanent Vercel domain set karein"),
         BotCommand("status", "Uptime, storage aur active rooms dekhein"),
