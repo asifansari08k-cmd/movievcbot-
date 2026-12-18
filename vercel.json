@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://princess-possibilities-defines-stereo.trycloudflare.com/$1"
+      "destination": "https://mac-proposals-somewhere-technique.trycloudflare.com/$1"
     }
   ]
 }
