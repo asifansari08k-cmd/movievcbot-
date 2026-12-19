@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://toward-socket-boulevard-counsel.trycloudflare.com/$1"
+      "destination": "https://william-pendant-pounds-steven.trycloudflare.com/$1"
     }
   ]
 }
