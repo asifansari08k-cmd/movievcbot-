@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://mac-proposals-somewhere-technique.trycloudflare.com/$1"
+      "destination": "https://toward-socket-boulevard-counsel.trycloudflare.com/$1"
     }
   ]
 }
