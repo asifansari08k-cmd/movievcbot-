@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://william-pendant-pounds-steven.trycloudflare.com/$1"
+      "destination": "https://clinics-again-quotations-olive.trycloudflare.com/$1"
     }
   ]
 }
