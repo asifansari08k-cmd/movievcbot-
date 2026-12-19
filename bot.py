@@ -4,6 +4,7 @@ import html
 import json
 import math
 import os
+import random
 import re
 import secrets
 import shutil
@@ -22,7 +23,6 @@ try:
 except ImportError:
     pass
 
-# Pyrogram client init se pehle single shared event loop
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
@@ -38,21 +38,16 @@ from pyrogram.types import (
     Message,
 )
 
-from games_ui import GAME_ROOM_HTML, GAMES_LOBBY_HTML
-from ui import HOME_HTML, PLAYER_HTML
+from ui import APP_HTML
 
 # ================= CONFIG =================
 API_ID = 37314366
 API_HASH = "bd4c934697e7e91942ac911a5a287b46"
 BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
 
-# Bot Owner ID (Admin buttons, /stopaction, /restart, /setdomain, /clearall sirf is ID par chalenge)
 OWNER_ID = 9199947957
-
-# Apna permanent Vercel domain yahan daal do (e.g. "https://movievcbot-bymm-phi.vercel.app")
 VERCEL_DOMAIN = os.environ.get("VERCEL_DOMAIN", "").strip().rstrip("/")
 
-# GitHub Actions env (auto-injected)
 GH_TOKEN = (os.environ.get("GH_PAT") or os.environ.get("GITHUB_TOKEN") or "").strip()
 GH_REPO = os.environ.get("GITHUB_REPOSITORY", "").strip()
 GH_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
@@ -62,12 +57,13 @@ SERVER_PORT = int(os.environ.get("PORT", "8080"))
 STORAGE_DIR = Path("/tmp/zubi_storage")
 MIN_FREE_DISK_MB = 800
 UPLOAD_CHUNK_LIMIT_MB = 6
-STREAM_RANGE_CAP = 8 * 1024 * 1024   # 8 MB sweet spot (kam reconnects + 4G/Vercel proxy timeout-proof)
-STREAM_WRITE_SIZE = 256 * 1024       # 256 KB instant live streaming chunks
+STREAM_RANGE_CAP = 8 * 1024 * 1024
+STREAM_WRITE_SIZE = 256 * 1024
 CHUNK_TIMEOUT = 25.0
-VIEWER_TTL_SEC = 45.0                # Fullscreen/tab switch par joined/left spam band
-GAME_ONLINE_TTL_SEC = 28.0           # Online badge timeout (seat reserved rehti hai!)
-GAME_SEAT_EXPIRE_SEC = 300.0         # 5 min offline ke baad hi seat doosre ko mil sakti hai
+VIEWER_TTL_SEC = 45.0
+GAME_ONLINE_TTL_SEC = 28.0
+GAME_SEAT_EXPIRE_SEC = 300.0
+RTC_PEER_TTL_SEC = 26.0
 # ==========================================
 
 bot = Client(
@@ -89,7 +85,6 @@ tunnel_task: asyncio.Task | None = None
 reaper_task: asyncio.Task | None = None
 
 
-# ================= MOVIE ROOM MODEL =================
 @dataclass
 class MovieRoom:
     room_id: str
@@ -104,7 +99,6 @@ class MovieRoom:
     created_at: float = field(default_factory=time.monotonic)
     last_activity: float = field(default_factory=time.monotonic)
     task: asyncio.Task | None = None
-    # Multi-Audio Track State
     v_codec: str = ""
     pix_fmt: str = ""
     audio_tracks: list[dict] = field(default_factory=list)
@@ -113,7 +107,6 @@ class MovieRoom:
     switching_audio: bool = False
     track_paths: dict[int, Path] = field(default_factory=dict)
     audio_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # 2-Way Sync State
     playing: bool = False
     position: float = 0.0
     updated_at: float = field(default_factory=time.monotonic)
@@ -152,7 +145,6 @@ class MovieRoom:
         for cid in stale:
             name = self.viewers.pop(cid)["name"]
             self.add_chat("", f"{name} left the cozy room", is_sys=True)
-        # Agar room poora khaali ho gaya -> movie khud aage na bhaage, pause kar do
         if self.playing and not self.viewers:
             self.position = self.live_position()
             self.playing = False
@@ -219,83 +211,48 @@ class MovieRoom:
         }
 
 
-# ================= MULTIPLAYER GAME ROOM MODEL (FIXED SEATS + ANTI-RACE) =================
 GAME_META = {
     "ludo": ("Ludo", "🎲", 4),
     "chess": ("Chess", "♟️", 2),
     "carrom": ("Carrom", "🎯", 2),
     "snakes": ("Saanp Seedhi", "🐍", 4),
-    "c4": ("Connect 4", "🔴", 2),
-    "ttt": ("Tic-Tac-Toe", "⭕", 2),
+    "memory": ("Memory Match", "🃏", 2),
+    "ttt": ("Tic-Tac-Toe", "🎀", 2),
 }
 
 
 def initial_game_state(gtype: str) -> dict:
     if gtype == "ttt":
-        return {"board": [None] * 9, "turn": 0, "winner": None, "winLine": [], "scores": [0, 0]}
-    if gtype == "c4":
-        return {
-            "board": [[None] * 7 for _ in range(6)],
-            "turn": 0,
-            "winner": None,
-            "winCells": [],
-            "scores": [0, 0],
-        }
+        return {"board": [None] * 9, "turn": 0, "winner": None, "winLine": None, "scores": [0, 0], "round": 1}
+    if gtype == "memory":
+        keys = ["popcorn", "bow", "bunny", "cat", "bear", "duck", "sparkleHeart", "trophy"] * 2
+        random.shuffle(keys)
+        cards = [{"id": i, "key": k, "matched": False} for i, k in enumerate(keys)]
+        return {"cards": cards, "open": [], "turn": 0, "scores": [0, 0], "winner": None}
     if gtype == "snakes":
-        return {
-            "positions": [1, 1, 1, 1],
-            "dice": 0,
-            "turn": 0,
-            "winner": None,
-            "note": "Roll 6 for a bonus turn!",
-        }
+        return {"positions": [1, 1, 1, 1], "dice": 1, "turn": 0, "winner": None, "note": "Roll 6 for a bonus turn!"}
     if gtype == "ludo":
-        return {
-            "tokens": [[-1, -1, -1, -1] for _ in range(4)],
-            "dice": 0,
-            "phase": "roll",
-            "turn": 0,
-            "winner": None,
-            "note": "Roll 6 to bring a pawn out!",
-        }
+        return {"tokens": [[-1, -1, -1, -1] for _ in range(4)], "dice": None, "phase": "roll", "turn": 0, "winner": None, "note": "Roll 6 to bring a pawn out!"}
     if gtype == "chess":
         board = [
-            ["r", "n", "b", "q", "k", "b", "n", "r"],
-            ["p"] * 8,
-            [""] * 8,
-            [""] * 8,
-            [""] * 8,
-            [""] * 8,
-            ["P"] * 8,
-            ["R", "N", "B", "Q", "K", "B", "N", "R"],
+            ["br", "bn", "bb", "bq", "bk", "bb", "bn", "br"],
+            ["bp"] * 8,
+            [None] * 8,
+            [None] * 8,
+            [None] * 8,
+            [None] * 8,
+            ["wp"] * 8,
+            ["wr", "wn", "wb", "wq", "wk", "wb", "wn", "wr"],
         ]
-        return {"board": board, "turn": 0, "winner": None, "note": "White moves first"}
+        return {"board": board, "turn": 0, "winner": None, "last": None, "checkKing": None, "note": "White moves first"}
     if gtype == "carrom":
-        coins = [{"id": 0, "t": "q", "x": 240, "y": 240, "r": 12, "pocketed": False}]
+        coins = [{"x": 400, "y": 400, "r": 18, "color": "#FF4F9A", "type": "queen"}]
         for i in range(6):
-            ang = (i * math.pi) / 3
-            coins.append(
-                {
-                    "id": i + 1,
-                    "t": "w" if i % 2 == 0 else "b",
-                    "x": round(240 + math.cos(ang) * 26, 1),
-                    "y": round(240 + math.sin(ang) * 26, 1),
-                    "r": 12,
-                    "pocketed": False,
-                }
-            )
-        for i in range(6):
-            ang = (i * math.pi) / 3 + math.pi / 6
-            coins.append(
-                {
-                    "id": i + 7,
-                    "t": "b" if i % 2 == 0 else "w",
-                    "x": round(240 + math.cos(ang) * 46, 1),
-                    "y": round(240 + math.sin(ang) * 46, 1),
-                    "r": 12,
-                    "pocketed": False,
-                }
-            )
+            a = (i * math.pi) / 3
+            coins.append({"x": round(400 + math.cos(a) * 38, 1), "y": round(400 + math.sin(a) * 38, 1), "r": 18, "color": "#FFFDF5" if i % 2 == 0 else "#6D4C41", "type": "w" if i % 2 == 0 else "b"})
+        for i in range(12):
+            a = (i * math.pi) / 6
+            coins.append({"x": round(400 + math.cos(a) * 75, 1), "y": round(400 + math.sin(a) * 75, 1), "r": 18, "color": "#FFFDF5" if i % 2 == 0 else "#6D4C41", "type": "w" if i % 2 == 0 else "b"})
         return {"coins": coins, "scores": [0, 0], "turn": 0, "winner": None, "lastShot": None}
     return {"turn": 0, "winner": None}
 
@@ -328,7 +285,6 @@ class GameRoom:
                 continue
             age = now - s["seen"]
             s["online"] = age <= GAME_ONLINE_TTL_SEC
-            # Agar game start nahi hua (seq <= 1) aur player 45s se gaya hai toh seat free kar do
             if self.seq <= 1 and age > 45.0:
                 self.seats[i] = None
 
@@ -343,7 +299,6 @@ class GameRoom:
         self.last_activity = now
         self.refresh_online()
 
-        # Already seated -> reconnect on the EXACT SAME seat (no White/Black or Ludo color swap!)
         existing = self.find_seat(cid)
         if existing >= 0:
             self.seats[existing]["name"] = name
@@ -352,28 +307,14 @@ class GameRoom:
             self.seats[existing]["online"] = True
             return existing, False
 
-        # Empty seat available
         for i, s in enumerate(self.seats):
             if s is None:
-                self.seats[i] = {
-                    "cid": cid,
-                    "name": name,
-                    "avatar": avatar,
-                    "seen": now,
-                    "online": True,
-                }
+                self.seats[i] = {"cid": cid, "name": name, "avatar": avatar, "seen": now, "online": True}
                 return i, True
 
-        # Agar koi seat 5+ min se offline hai toh naye player ko de do
         for i, s in enumerate(self.seats):
             if s is not None and (now - s["seen"]) > GAME_SEAT_EXPIRE_SEC:
-                self.seats[i] = {
-                    "cid": cid,
-                    "name": name,
-                    "avatar": avatar,
-                    "seen": now,
-                    "online": True,
-                }
+                self.seats[i] = {"cid": cid, "name": name, "avatar": avatar, "seen": now, "online": True}
                 return i, True
 
         return -1, False
@@ -394,22 +335,12 @@ class GameRoom:
         out = []
         for idx, s in enumerate(self.seats):
             if s is not None:
-                out.append(
-                    {
-                        "seat": idx,
-                        "cid": s["cid"],
-                        "name": s["name"],
-                        "avatar": s["avatar"],
-                        "online": s["online"],
-                    }
-                )
+                out.append({"seat": idx, "cid": s["cid"], "name": s["name"], "avatar": s["avatar"], "online": s["online"]})
         return out
 
     def add_chat(self, name: str, text: str, avatar: str = "mimi", is_sys: bool = False):
         self.msg_seq += 1
-        self.chat.append(
-            {"id": self.msg_seq, "name": name, "avatar": avatar, "text": text, "sys": is_sys}
-        )
+        self.chat.append({"id": self.msg_seq, "name": name, "avatar": avatar, "text": text, "sys": is_sys})
         if len(self.chat) > 60:
             del self.chat[:-60]
 
@@ -433,11 +364,43 @@ class GameRoom:
         }
 
 
+@dataclass
+class VoiceChannel:
+    channel_id: str
+    peers: dict[str, dict] = field(default_factory=dict)
+    signals: dict[str, list[dict]] = field(default_factory=dict)
+    last_activity: float = field(default_factory=time.monotonic)
+
+    def prune_stale(self):
+        now = time.monotonic()
+        stale = [cid for cid, p in self.peers.items() if (now - p["seen"]) > RTC_PEER_TTL_SEC]
+        for cid in stale:
+            self.peers.pop(cid, None)
+            self.signals.pop(cid, None)
+            for other_cid in list(self.peers.keys()):
+                self.push_signal(other_cid, cid, "bye", None)
+
+    def push_signal(self, to_cid: str, from_cid: str, sig_type: str, data):
+        if to_cid not in self.peers:
+            return
+        q = self.signals.setdefault(to_cid, [])
+        q.append({"from": from_cid, "type": sig_type, "data": data})
+        if len(q) > 80:
+            del q[:-80]
+
+    def pop_signals(self, cid: str) -> list[dict]:
+        return self.signals.pop(cid, [])
+
+    def peer_list(self) -> list[dict]:
+        self.prune_stale()
+        return [{"cid": c, "name": p["name"], "avatar": p["avatar"], "mic_on": p["mic_on"]} for c, p in self.peers.items()]
+
+
 rooms: OrderedDict[str, MovieRoom] = OrderedDict()
 game_rooms: OrderedDict[str, GameRoom] = OrderedDict()
+rtc_channels: dict[str, VoiceChannel] = {}
 
 
-# ================= HELPERS =================
 def is_owner(user_id: int | None) -> bool:
     return OWNER_ID is None or user_id == OWNER_ID
 
@@ -503,14 +466,7 @@ def create_game_room(gtype: str) -> GameRoom:
         gtype = "ludo"
     title, emoji, max_p = GAME_META[gtype]
     gid = secrets.token_hex(3)
-    gr = GameRoom(
-        game_id=gid,
-        gtype=gtype,
-        title=title,
-        emoji=emoji,
-        max_players=max_p,
-        state=initial_game_state(gtype),
-    )
+    gr = GameRoom(game_id=gid, gtype=gtype, title=title, emoji=emoji, max_players=max_p, state=initial_game_state(gtype))
     game_rooms[gid] = gr
     while len(game_rooms) > 15:
         game_rooms.popitem(last=False)
@@ -519,14 +475,14 @@ def create_game_room(gtype: str) -> GameRoom:
 
 async def delete_room(room_id: str) -> bool:
     room = rooms.pop(room_id, None)
+    rtc_channels.pop(f"m_{room_id}", None)
     if not room:
         return False
     if room.task and not room.task.done():
         room.task.cancel()
         with suppress(asyncio.CancelledError):
             await room.task
-    paths = [room.raw_path, room.ready_path, *room.track_paths.values()]
-    for p in paths:
+    for p in [room.raw_path, room.ready_path, *room.track_paths.values()]:
         if p:
             with suppress(FileNotFoundError, OSError):
                 p.unlink()
@@ -556,24 +512,25 @@ async def ensure_disk_space(needed_bytes: int, keep_room_id: str | None = None):
 
 
 async def cleanup_reaper_loop():
-    """Adhoore uploads (25 min+) aur 2 ghante se khaali game rooms ko background me saaf karta hai."""
     while not stop_event.is_set():
         await asyncio.sleep(300.0)
         now = time.monotonic()
         for rid, r in list(rooms.items()):
             r.prune_viewers()
             if r.status == "uploading" and (now - r.last_activity) > 1500.0:
-                print(f"[REAPER] Removing abandoned upload {rid}")
                 await delete_room(rid)
         for gid, g in list(game_rooms.items()):
             g.refresh_online()
-            has_online = any(s and s["online"] for s in g.seats)
-            if not has_online and (now - g.last_activity) > 7200.0:
+            if not any(s and s["online"] for s in g.seats) and (now - g.last_activity) > 7200.0:
                 game_rooms.pop(gid, None)
+                rtc_channels.pop(f"g_{gid}", None)
+        for ch_id, ch in list(rtc_channels.items()):
+            ch.prune_stale()
+            if not ch.peers and (now - ch.last_activity) > 600.0:
+                rtc_channels.pop(ch_id, None)
 
 
 async def trigger_action_stop(delay: float = 1.2):
-    """Current GitHub Action ko cleanly band karta hai."""
     await asyncio.sleep(delay)
     guard = threading.Timer(10.0, os._exit, args=(0,))
     guard.daemon = True
@@ -581,7 +538,6 @@ async def trigger_action_stop(delay: float = 1.2):
     stop_event.set()
 
 
-# ================= AUTO UPDATE VERCEL.JSON ON GITHUB =================
 async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
     if not GH_TOKEN or not GH_REPO or not new_tunnel_url.startswith("https://"):
         return False
@@ -591,9 +547,7 @@ async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    config_obj = {
-        "rewrites": [{"source": "/(.*)", "destination": f"{new_tunnel_url.rstrip('/')}/$1"}]
-    }
+    config_obj = {"rewrites": [{"source": "/(.*)", "destination": f"{new_tunnel_url.rstrip('/')}/$1"}]}
     encoded = base64.b64encode((json.dumps(config_obj, indent=2) + "\n").encode()).decode("ascii")
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
@@ -601,11 +555,7 @@ async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
             async with session.get(api_url, headers=headers, params={"ref": GH_REF}) as resp:
                 if resp.status == 200:
                     sha = (await resp.json()).get("sha")
-            payload = {
-                "message": "Update live Zubi backend route",
-                "content": encoded,
-                "branch": GH_REF or "main",
-            }
+            payload = {"message": "Update live Zubi backend route", "content": encoded, "branch": GH_REF or "main"}
             if sha:
                 payload["sha"] = sha
             async with session.put(api_url, headers=headers, json=payload) as resp:
@@ -618,22 +568,14 @@ async def push_vercel_rewrite(new_tunnel_url: str) -> bool:
         return False
 
 
-# ================= FFPROBE + MULTI-AUDIO BROWSER-SAFE MP4 ENGINE =================
 LANG_MAP = {
-    "hin": "Hindi", "hi": "Hindi",
-    "eng": "English", "en": "English",
-    "tam": "Tamil", "ta": "Tamil",
-    "tel": "Telugu", "te": "Telugu",
-    "mal": "Malayalam", "ml": "Malayalam",
-    "kan": "Kannada", "kn": "Kannada",
-    "ben": "Bengali", "bn": "Bengali",
-    "mar": "Marathi", "mr": "Marathi",
-    "pun": "Punjabi", "pa": "Punjabi",
-    "urd": "Urdu", "ur": "Urdu",
-    "jpn": "Japanese", "ja": "Japanese",
-    "kor": "Korean", "ko": "Korean",
-    "spa": "Spanish", "es": "Spanish",
-    "fre": "French", "fra": "French", "fr": "French",
+    "hin": "Hindi", "hi": "Hindi", "eng": "English", "en": "English",
+    "tam": "Tamil", "ta": "Tamil", "tel": "Telugu", "te": "Telugu",
+    "mal": "Malayalam", "ml": "Malayalam", "kan": "Kannada", "kn": "Kannada",
+    "ben": "Bengali", "bn": "Bengali", "mar": "Marathi", "mr": "Marathi",
+    "pun": "Punjabi", "pa": "Punjabi", "urd": "Urdu", "ur": "Urdu",
+    "jpn": "Japanese", "ja": "Japanese", "kor": "Korean", "ko": "Korean",
+    "spa": "Spanish", "es": "Spanish", "fre": "French", "fra": "French", "fr": "French",
     "und": "Audio",
 }
 
@@ -679,9 +621,9 @@ async def probe_media_info(path: Path) -> dict:
         ch_lbl = "5.1" if ch >= 6 else ("Stereo" if ch == 2 else f"{ch}ch")
 
         if title and lang_name and lang_name.lower() not in title.lower():
-            base_lbl = f"{lang_name} • {title[:18]}"
+            base_lbl = f"{lang_name} • {title[:16]}"
         elif title:
-            base_lbl = title[:24]
+            base_lbl = title[:22]
         elif lang_name and lang_name != "Audio":
             base_lbl = lang_name
         else:
@@ -689,12 +631,7 @@ async def probe_media_info(path: Path) -> dict:
 
         tracks.append({"index": idx, "label": f"{base_lbl} ({ch_lbl})", "codec": codec, "channels": ch})
 
-    return {
-        "v_codec": (v or {}).get("codec_name", ""),
-        "pix_fmt": (v or {}).get("pix_fmt", ""),
-        "duration": dur,
-        "audio_tracks": tracks,
-    }
+    return {"v_codec": (v or {}).get("codec_name", ""), "pix_fmt": (v or {}).get("pix_fmt", ""), "duration": dur, "audio_tracks": tracks}
 
 
 async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
@@ -732,40 +669,26 @@ async def build_track_mp4(room: MovieRoom, track_idx: int) -> Path:
     if is_h264:
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-fflags", "+genpts+discardcorrupt",
-            "-err_detect", "ignore_err",
-            "-i", str(room.raw_path),
-            "-map", "0:v:0", "-map", audio_map,
-            "-c:v", "copy",
-            "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
-            "-af", "aresample=async=1:first_pts=0",
-            "-avoid_negative_ts", "make_zero",
-            "-video_track_timescale", "90000",
-            "-max_muxing_queue_size", "4096",
-            "-movflags", "+faststart",
-            str(tmp_out),
+            "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
+            "-i", str(room.raw_path), "-map", "0:v:0", "-map", audio_map,
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
+            "-af", "aresample=async=1:first_pts=0", "-avoid_negative_ts", "make_zero",
+            "-video_track_timescale", "90000", "-max_muxing_queue_size", "4096",
+            "-movflags", "+faststart", str(tmp_out),
         ]
     else:
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-fflags", "+genpts+discardcorrupt",
-            "-err_detect", "ignore_err",
-            "-i", str(room.raw_path),
-            "-map", "0:v:0", "-map", audio_map,
+            "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
+            "-i", str(room.raw_path), "-map", "0:v:0", "-map", audio_map,
             "-vf", "scale=-2:'min(1080,trunc(ih/2)*2)'",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-            "-pix_fmt", "yuv420p", "-threads", "4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads", "4",
             "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000",
-            "-af", "aresample=async=1:first_pts=0",
-            "-avoid_negative_ts", "make_zero",
-            "-max_muxing_queue_size", "4096",
-            "-movflags", "+faststart",
-            str(tmp_out),
+            "-af", "aresample=async=1:first_pts=0", "-avoid_negative_ts", "make_zero",
+            "-max_muxing_queue_size", "4096", "-movflags", "+faststart", str(tmp_out),
         ]
 
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-    )
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
     await proc.communicate()
 
     if proc.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 0:
@@ -796,11 +719,7 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         room.audio_index = 0
 
         track_cnt = len(room.audio_tracks)
-        room.status_text = (
-            f"Fixing MP4 ({track_cnt} audio tracks found)..."
-            if track_cnt > 1
-            else "Preparing browser MP4..."
-        )
+        room.status_text = f"Fixing MP4 ({track_cnt} audio tracks)..." if track_cnt > 1 else "Preparing browser MP4..."
 
         async with room.audio_lock:
             out_path = await build_track_mp4(room, 0)
@@ -828,18 +747,16 @@ async def optimize_for_browser(room: MovieRoom, notify_msg: Message | None = Non
         room.status_text = f"Error: {str(exc)[:80]}"
         if notify_msg:
             with suppress(Exception):
-                await notify_msg.edit(
-                    f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>"
-                )
+                await notify_msg.edit(f"<b>▸ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>")
 
 
 async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host") -> tuple[bool, str]:
     if not room.audio_tracks:
-        return False, "Is movie me switch karne ke liye extra audio track nahi hai."
+        return False, "Is movie me extra audio track nahi hai."
     if target_idx < 0 or target_idx >= len(room.audio_tracks):
         return False, f"1 se {len(room.audio_tracks)} ke beech track select karo."
     if target_idx == room.audio_index and target_idx in room.track_paths:
-        return True, f"Already on {room.current_audio_label()}"
+        return True, room.current_audio_label()
 
     async with room.audio_lock:
         room.switching_audio = True
@@ -859,7 +776,7 @@ async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host
             room.last_action = "audio"
             room.last_actor = actor
             room.last_sender = ""
-            room.add_chat("", f"🔊 {actor} switched audio to {room.current_audio_label()}", is_sys=True)
+            room.add_chat("", f"{actor} switched audio to {room.current_audio_label()}", is_sys=True)
             return True, room.current_audio_label()
         except Exception as exc:
             return False, str(exc)[:100]
@@ -867,13 +784,11 @@ async def switch_room_audio(room: MovieRoom, target_idx: int, actor: str = "Host
             room.switching_audio = False
 
 
-# ================= BACKGROUND DOWNLOADERS (FLOODWAIT SAFE) =================
 async def download_tg_to_storage(room: MovieRoom, target_msg: Message, notify_msg: Message | None):
     try:
         room.status = "downloading"
         room.status_text = "Downloading..."
-        written, t0, last_edit = 0, time.monotonic(), time.monotonic()
-        chunk_offset = 0
+        written, t0, last_edit, chunk_offset = 0, time.monotonic(), time.monotonic(), 0
         with open(room.raw_path, "wb") as f:
             while True:
                 gen = bot.stream_media(target_msg, offset=chunk_offset)
@@ -977,7 +892,6 @@ async def download_http_to_storage(room: MovieRoom, url: str, notify_msg: Messag
                 await notify_msg.edit(f"<b>▸ ᴜʀʟ ᴇʀʀᴏʀ</b>\n<blockquote><code>{html.escape(room.status_text)}</code></blockquote>")
 
 
-# ================= CLOUDFLARE TUNNEL =================
 async def start_tunnel_manager():
     global tunnel_url, tunnel_proc, tunnel_task
     if not shutil.which("cloudflared"):
@@ -1029,42 +943,94 @@ async def start_tunnel_manager():
         await asyncio.wait_for(ready_event.wait(), timeout=25.0)
 
 
-# ================= WEB & API HANDLERS (MOVIES + AUDIO + GAMES) =================
-async def home_page_handler(_request: web.Request):
-    return web.Response(text=HOME_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
-
-
-async def games_lobby_handler(_request: web.Request):
-    return web.Response(text=GAMES_LOBBY_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
-
-
-async def game_room_page_handler(request: web.Request):
-    gid = request.match_info["game_id"]
-    gr = game_rooms.get(gid)
-    if not gr:
-        return web.Response(
-            status=404,
-            content_type="text/html",
-            text=(
-                "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<style>body{background:#FFF9F5;color:#463138;font-family:Nunito,sans-serif;display:grid;place-items:center;min-height:100dvh;text-align:center}"
-                "a{display:inline-block;margin-top:14px;padding:10px 20px;border-radius:999px;background:#F07CA5;color:#fff;text-decoration:none;font-weight:700}</style></head>"
-                "<body><div><h2>🎀 Game Room Expired</h2><p>Naya game room Zubi Arcade se start karo!</p><a href='/games'>Back to Zubi Games</a></div></body></html>"
-            ),
-        )
-    page = (
-        GAME_ROOM_HTML.replace("__GAME_ID__", html.escape(gr.game_id))
-        .replace("__GAME_TYPE__", html.escape(gr.gtype))
-        .replace("__GAME_TITLE__", html.escape(f"{gr.emoji} {gr.title}"))
-    )
+def serve_zubi_spa(init_mode: str = "home", init_id: str = "") -> web.Response:
+    page = APP_HTML.replace("__INIT_MODE__", html.escape(init_mode)).replace("__INIT_ID__", html.escape(init_id))
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
+async def home_page_handler(_request: web.Request):
+    return serve_zubi_spa("home", "")
+
+
+async def games_lobby_handler(_request: web.Request):
+    return serve_zubi_spa("games", "")
+
+
+async def room_page_handler(request: web.Request):
+    return serve_zubi_spa("room", request.match_info["room_id"])
+
+
+async def game_room_page_handler(request: web.Request):
+    return serve_zubi_spa("game", request.match_info["game_id"])
+
+
+async def api_rtc_get(request: web.Request):
+    ch_id = re.sub(r"[^a-zA-Z0-9_-]", "", request.match_info["channel_id"])[:32]
+    cid = (request.query.get("cid") or "").strip()[:16]
+    name = (request.query.get("name") or "Bestie").strip()[:18] or "Bestie"
+    avatar = (request.query.get("avatar") or "mimi").strip()[:12]
+    mic_on = request.query.get("mic_on", "0") == "1"
+
+    ch = rtc_channels.get(ch_id)
+    if not ch:
+        ch = VoiceChannel(channel_id=ch_id)
+        rtc_channels[ch_id] = ch
+
+    now = time.monotonic()
+    ch.last_activity = now
+    if cid:
+        ch.peers[cid] = {"name": name, "avatar": avatar, "mic_on": mic_on, "seen": now}
+
+    peers = ch.peer_list()
+    sigs = ch.pop_signals(cid) if cid else []
+    return web.json_response({"peers": peers, "signals": sigs}, headers={"Cache-Control": "no-store"})
+
+
+async def api_rtc_post(request: web.Request):
+    ch_id = re.sub(r"[^a-zA-Z0-9_-]", "", request.match_info["channel_id"])[:32]
+    try:
+        data = await request.json()
+    except Exception:
+        return web.Response(status=400, text="Invalid JSON")
+
+    cid = str(data.get("cid") or "").strip()[:16]
+    name = str(data.get("name") or "Bestie").strip()[:18] or "Bestie"
+    avatar = str(data.get("avatar") or "mimi").strip()[:12]
+    action = str(data.get("action") or "").strip()
+    mic_on = bool(data.get("mic_on", False))
+
+    if not cid:
+        return web.Response(status=400, text="cid required")
+
+    ch = rtc_channels.get(ch_id)
+    if not ch:
+        ch = VoiceChannel(channel_id=ch_id)
+        rtc_channels[ch_id] = ch
+
+    now = time.monotonic()
+    ch.last_activity = now
+
+    if action == "leave":
+        ch.peers.pop(cid, None)
+        ch.signals.pop(cid, None)
+        for other_cid in list(ch.peers.keys()):
+            ch.push_signal(other_cid, cid, "bye", None)
+        return web.json_response({"ok": True})
+
+    ch.peers[cid] = {"name": name, "avatar": avatar, "mic_on": mic_on, "seen": now}
+
+    if action == "signal":
+        to_cid = str(data.get("to") or "").strip()[:16]
+        sig_type = str(data.get("sig_type") or "").strip()[:16]
+        sig_data = data.get("data")
+        if to_cid and sig_type:
+            ch.push_signal(to_cid, cid, sig_type, sig_data)
+
+    return web.json_response({"peers": ch.peer_list(), "signals": ch.pop_signals(cid)}, headers={"Cache-Control": "no-store"})
+
+
 async def api_list_games(_request: web.Request):
-    return web.json_response(
-        {"games": [g.summary() for g in reversed(list(game_rooms.values()))]},
-        headers={"Cache-Control": "no-store"},
-    )
+    return web.json_response({"games": [g.summary() for g in reversed(list(game_rooms.values()))]}, headers={"Cache-Control": "no-store"})
 
 
 async def api_create_game(request: web.Request):
@@ -1072,21 +1038,25 @@ async def api_create_game(request: web.Request):
         data = await request.json()
     except Exception:
         data = {}
-    gtype = str(data.get("type") or "ludo").strip().lower()
-    gr = create_game_room(gtype)
-    return web.json_response({"game_id": gr.game_id, "type": gr.gtype})
+    gr = create_game_room(str(data.get("type") or "ludo").strip().lower())
+    return web.json_response({"game_id": gr.game_id, "type": gr.gtype, "title": gr.title})
 
 
 async def api_delete_game(request: web.Request):
     gid = request.match_info["game_id"]
     if gid in game_rooms:
         game_rooms.pop(gid, None)
+        rtc_channels.pop(f"g_{gid}", None)
         return web.json_response({"ok": True})
     return web.Response(status=404, text="Game not found")
 
 
 def _game_payload(gr: GameRoom, since_msg: int = 0, since_react: int = 0, stale: bool = False) -> dict:
     return {
+        "game_id": gr.game_id,
+        "type": gr.gtype,
+        "title": gr.title,
+        "max_players": gr.max_players,
         "seq": gr.seq,
         "stale": stale,
         "state": gr.state,
@@ -1097,8 +1067,7 @@ def _game_payload(gr: GameRoom, since_msg: int = 0, since_react: int = 0, stale:
 
 
 async def api_game_sync_get(request: web.Request):
-    gid = request.match_info["game_id"]
-    gr = game_rooms.get(gid)
+    gr = game_rooms.get(request.match_info["game_id"])
     if not gr:
         return web.Response(status=404, text="Game not found")
     cid = (request.query.get("cid") or "").strip()[:16]
@@ -1114,14 +1083,11 @@ async def api_game_sync_get(request: web.Request):
         since_react = 0
     if cid:
         gr.touch_player(cid, name, avatar)
-    return web.json_response(
-        _game_payload(gr, since_msg, since_react), headers={"Cache-Control": "no-store"}
-    )
+    return web.json_response(_game_payload(gr, since_msg, since_react), headers={"Cache-Control": "no-store"})
 
 
 async def api_game_sync_post(request: web.Request):
-    gid = request.match_info["game_id"]
-    gr = game_rooms.get(gid)
+    gr = game_rooms.get(request.match_info["game_id"])
     if not gr:
         return web.Response(status=404, text="Game not found")
     try:
@@ -1145,11 +1111,10 @@ async def api_game_sync_post(request: web.Request):
     if cid:
         seat_idx, added = gr.touch_player(cid, name, avatar)
         if action == "join" and added:
-            gr.add_chat("", f"{name} joined the table 🎀", is_sys=True)
+            gr.add_chat("", f"{name} joined the table", is_sys=True)
 
     stale = False
     if action == "state" and isinstance(data.get("state"), dict):
-        # Spectator ya stale move overwrite roko!
         base_seq = data.get("base_seq")
         if seat_idx < 0:
             stale = True
@@ -1161,28 +1126,28 @@ async def api_game_sync_post(request: web.Request):
     elif action == "reset":
         if seat_idx >= 0:
             old_scores = gr.state.get("scores") if isinstance(gr.state, dict) else None
+            old_round = gr.state.get("round", 1) if isinstance(gr.state, dict) else 1
             gr.state = initial_game_state(gr.gtype)
             if old_scores and "scores" in gr.state:
                 gr.state["scores"] = old_scores
-            # Rematch par 2+ min se offline seats clean kar do
+            if "round" in gr.state:
+                gr.state["round"] = old_round + 1
             now = time.monotonic()
             for i, s in enumerate(gr.seats):
                 if s is not None and (now - s["seen"]) > 120.0:
                     gr.seats[i] = None
             gr.seq += 1
-            gr.add_chat("", f"{name} started a rematch ✨", is_sys=True)
+            gr.add_chat("", f"{name} started a rematch", is_sys=True)
     elif action == "chat":
         txt = str(data.get("text") or "").strip()[:200]
         if txt:
             gr.add_chat(name, txt, avatar=avatar, is_sys=False)
     elif action == "react":
-        stk = str(data.get("sticker") or "").strip()[:16]
+        stk = str(data.get("sticker") or "").strip()[:20]
         if stk:
             gr.add_reaction(stk, cid)
 
-    return web.json_response(
-        _game_payload(gr, since_msg, since_react, stale=stale), headers={"Cache-Control": "no-store"}
-    )
+    return web.json_response(_game_payload(gr, since_msg, since_react, stale=stale), headers={"Cache-Control": "no-store"})
 
 
 async def api_audio_get(request: web.Request):
@@ -1215,24 +1180,11 @@ async def api_audio_post(request: web.Request):
     ok, msg = await switch_room_audio(room, idx, actor=actor)
     if not ok:
         return web.json_response({"ok": False, "error": msg}, status=400)
-    return web.json_response(
-        {
-            "ok": True,
-            "audio_index": room.audio_index,
-            "audio_ver": room.audio_ver,
-            "label": msg,
-            "seq": room.seq,
-            "position": round(room.live_position(), 3),
-            "playing": room.playing,
-        }
-    )
+    return web.json_response({"ok": True, "audio_index": room.audio_index, "audio_ver": room.audio_ver, "label": msg, "seq": room.seq, "position": round(room.live_position(), 3), "playing": room.playing})
 
 
 async def api_list_rooms(_request: web.Request):
-    return web.json_response(
-        {"free_disk": free_disk_gb(), "rooms": [r.to_dict() for r in reversed(list(rooms.values()))]},
-        headers={"Cache-Control": "no-store"},
-    )
+    return web.json_response({"free_disk": free_disk_gb(), "rooms": [r.to_dict() for r in reversed(list(rooms.values()))]}, headers={"Cache-Control": "no-store"})
 
 
 async def api_delete_room(request: web.Request):
@@ -1260,10 +1212,7 @@ async def api_upload_init(request: web.Request):
         os.ftruncate(fd, size)
     finally:
         os.close(fd)
-    rooms[room_id] = MovieRoom(
-        room_id=room_id, title=Path(filename).name[:70], raw_path=raw_path,
-        total_bytes=size, status="uploading", status_text="Uploading 0%",
-    )
+    rooms[room_id] = MovieRoom(room_id=room_id, title=Path(filename).name[:70], raw_path=raw_path, total_bytes=size, status="uploading", status_text="Uploading 0%")
     return web.json_response({"room_id": room_id})
 
 
@@ -1329,49 +1278,10 @@ async def api_import_url(request: web.Request):
     clean_url = normalize_direct_url(raw_url)
     title = clean_url.split("/")[-1].split("?")[0] or "Direct Movie.mp4"
     room_id = secrets.token_hex(4)
-    room = MovieRoom(
-        room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}",
-        status="downloading", status_text="Starting download...",
-    )
+    room = MovieRoom(room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}", status="downloading", status_text="Starting download...")
     rooms[room_id] = room
     room.task = asyncio.create_task(download_http_to_storage(room, clean_url))
     return web.json_response({"ok": True, "room_id": room_id})
-
-
-async def room_page_handler(request: web.Request):
-    room = rooms.get(request.match_info["room_id"])
-    if not room:
-        return web.Response(
-            status=404,
-            content_type="text/html",
-            text=(
-                "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<style>body{background:#FFF9F5;color:#463138;font-family:Nunito,sans-serif;display:grid;place-items:center;min-height:100dvh;text-align:center}"
-                "a{display:inline-block;margin-top:14px;padding:10px 20px;border-radius:999px;background:#F07CA5;color:#fff;text-decoration:none;font-weight:700}</style></head>"
-                "<body><div><h2>🎀 Room Not Found</h2><p>Ye movie delete ho chuki hai ya Zubi restart hua hai.</p><a href='/'>Back to Zubi Home</a></div></body></html>"
-            ),
-        )
-    if room.status != "ready":
-        return web.Response(
-            status=200,
-            content_type="text/html",
-            text=(
-                "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<meta http-equiv='refresh' content='3'>"
-                "<style>body{background:#FFF9F5;color:#463138;font-family:Nunito,sans-serif;display:grid;place-items:center;min-height:100dvh;text-align:center}</style></head>"
-                f"<body><div><p style='color:#F07CA5;font-weight:800'>🎀 PREPARING COZY ROOM</p>"
-                f"<h2 style='margin:8px 0'>{html.escape(room.title)}</h2>"
-                f"<p style='color:#7D626B;font-weight:700'>{html.escape(room.status_text)}</p></div></body></html>"
-            ),
-        )
-    p = room.playable_path()
-    size_str = format_size(p.stat().st_size if p and p.exists() else room.total_bytes)
-    page = (
-        PLAYER_HTML.replace("__TITLE__", html.escape(room.title))
-        .replace("__SIZE__", html.escape(size_str))
-        .replace("__ROOM_ID__", html.escape(room.room_id))
-    )
-    return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 def _pread_fd_sync(fd: int, start: int, length: int) -> bytes:
@@ -1382,7 +1292,6 @@ async def media_file_handler(request: web.Request):
     room = rooms.get(request.match_info["room_id"])
     if not room:
         return web.Response(status=404, text="Movie not found")
-
     raw_a = request.query.get("a")
     track_idx = int(raw_a) if (raw_a and raw_a.isdigit()) else None
     path = room.playable_path(track_idx=track_idx)
@@ -1393,27 +1302,11 @@ async def media_file_handler(request: web.Request):
     mime = "video/webm" if path.suffix.lower() == ".webm" else "video/mp4"
 
     if request.method == "HEAD":
-        return web.Response(
-            status=200,
-            headers={
-                "Content-Type": mime,
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(file_size),
-                "Cache-Control": "public, max-age=3600",
-            },
-        )
+        return web.Response(status=200, headers={"Content-Type": mime, "Accept-Ranges": "bytes", "Content-Length": str(file_size), "Cache-Control": "public, max-age=3600"})
 
     range_header = request.headers.get("Range")
     if not range_header:
-        resp = web.StreamResponse(
-            status=200,
-            headers={
-                "Content-Type": mime,
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(file_size),
-                "Cache-Control": "public, max-age=3600",
-            },
-        )
+        resp = web.StreamResponse(status=200, headers={"Content-Type": mime, "Accept-Ranges": "bytes", "Content-Length": str(file_size), "Cache-Control": "public, max-age=3600"})
         start, total_len = 0, file_size
     else:
         m = re.match(r"bytes=(\d+)-(\d*)", range_header)
@@ -1425,16 +1318,7 @@ async def media_file_handler(request: web.Request):
             return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
         end = min(req_end, start + STREAM_RANGE_CAP - 1)
         total_len = end - start + 1
-        resp = web.StreamResponse(
-            status=206,
-            headers={
-                "Content-Type": mime,
-                "Accept-Ranges": "bytes",
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Content-Length": str(total_len),
-                "Cache-Control": "public, max-age=3600",
-            },
-        )
+        resp = web.StreamResponse(status=206, headers={"Content-Type": mime, "Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{file_size}", "Content-Length": str(total_len), "Cache-Control": "public, max-age=3600"})
 
     await resp.prepare(request)
     fd = os.open(path, os.O_RDONLY)
@@ -1450,7 +1334,6 @@ async def media_file_handler(request: web.Request):
             cur += len(chunk)
             remaining -= len(chunk)
     except Exception:
-        # Rapid browser seeking aborts previous HTTP streams cleanly
         pass
     finally:
         with suppress(OSError):
@@ -1460,6 +1343,11 @@ async def media_file_handler(request: web.Request):
 
 def _room_sync_payload(room: MovieRoom, since_msg: int = 0, since_react: int = 0) -> dict:
     return {
+        "room_id": room.room_id,
+        "title": room.title,
+        "size_str": format_size(room.total_bytes),
+        "status": room.status,
+        "status_text": room.status_text,
         "playing": room.playing,
         "position": round(room.live_position(), 3),
         "duration": round(room.duration, 2),
@@ -1498,9 +1386,7 @@ async def api_sync_get(request: web.Request):
     if cid:
         room.viewers[cid] = {"name": name, "avatar": avatar, "speaking": speaking, "seen": time.monotonic()}
         room.last_activity = time.monotonic()
-    return web.json_response(
-        _room_sync_payload(room, since_msg, since_react), headers={"Cache-Control": "no-store"}
-    )
+    return web.json_response(_room_sync_payload(room, since_msg, since_react), headers={"Cache-Control": "no-store"})
 
 
 async def api_sync_post(request: web.Request):
@@ -1535,7 +1421,7 @@ async def api_sync_post(request: web.Request):
         room.viewers[cid] = {"name": name, "avatar": avatar, "speaking": speaking, "seen": time.monotonic()}
         room.last_activity = time.monotonic()
         if action == "join" and not was_here:
-            room.add_chat("", f"{name} joined the cozy room 🎀", is_sys=True)
+            room.add_chat("", f"{name} joined the cozy room", is_sys=True)
 
     if action in ("play", "pause", "seek"):
         try:
@@ -1559,45 +1445,24 @@ async def api_sync_post(request: web.Request):
         if txt:
             room.add_chat(name, txt, avatar=avatar, is_sys=False)
     elif action == "react":
-        stk = str(data.get("sticker") or "").strip()[:16]
+        stk = str(data.get("sticker") or "").strip()[:20]
         if stk:
             room.add_reaction(stk, cid)
 
-    return web.json_response(
-        _room_sync_payload(room, since_msg, since_react), headers={"Cache-Control": "no-store"}
-    )
+    return web.json_response(_room_sync_payload(room, since_msg, since_react), headers={"Cache-Control": "no-store"})
 
 
-# ================= TELEGRAM BOT BUTTON DASHBOARD =================
 def build_main_menu_kb() -> InlineKeyboardMarkup:
     base = get_public_base()
     rows = []
     if base.startswith("https://"):
-        rows.append(
-            [
-                InlineKeyboardButton("🎀 Open Zubi Website", url=base),
-                InlineKeyboardButton("🎮 Games Arcade", url=f"{base}/games"),
-            ]
-        )
-    rows.extend(
-        [
-            [
-                InlineKeyboardButton("🎬 Movie Rooms", callback_data="zb_rooms"),
-                InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame"),
-            ],
-            [
-                InlineKeyboardButton("🕹 Active Games", callback_data="zb_games"),
-                InlineKeyboardButton("📊 System Status", callback_data="zb_status"),
-            ],
-            [
-                InlineKeyboardButton("🗑 Clear Storage", callback_data="zb_clear_ask"),
-                InlineKeyboardButton("🌐 Domain Info", callback_data="zb_domain"),
-            ],
-            [
-                InlineKeyboardButton("🛑 Stop / Restart Action", callback_data="zb_stop_ask"),
-            ],
-        ]
-    )
+        rows.append([InlineKeyboardButton("🎀 Open Zubi Website", url=base), InlineKeyboardButton("🎮 Games Arcade", url=f"{base}/games")])
+    rows.extend([
+        [InlineKeyboardButton("🎬 Movie Rooms", callback_data="zb_rooms"), InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame")],
+        [InlineKeyboardButton("🕹 Active Games", callback_data="zb_games"), InlineKeyboardButton("📊 System Status", callback_data="zb_status")],
+        [InlineKeyboardButton("🗑 Clear Storage", callback_data="zb_clear_ask"), InlineKeyboardButton("🌐 Domain Info", callback_data="zb_domain")],
+        [InlineKeyboardButton("🛑 Stop / Restart Action", callback_data="zb_stop_ask")],
+    ])
     return InlineKeyboardMarkup(rows)
 
 
@@ -1611,7 +1476,8 @@ def render_main_menu_text() -> str:
         f"<b>◈ Website :</b> <code>{html.escape(base)}</code>\n"
         f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
         f"<b>◈ Movies :</b> <code>{len(rooms)} saved ({m_viewers} watching)</code>\n"
-        f"<b>◈ Games :</b> <code>{len(game_rooms)} active ({g_players} playing)</code>"
+        f"<b>◈ Games :</b> <code>{len(game_rooms)} active ({g_players} playing)</code>\n"
+        f"<b>◈ Voice Chat :</b> <code>WebRTC Live Mic Ready 🎙️</code>"
         f"</blockquote>\n"
         "<i>DM me seedha movie forward karo, ya niche buttons se sab kuch 1-tap me control karo!</i>"
     )
@@ -1642,10 +1508,7 @@ def render_games_panel() -> tuple[str, InlineKeyboardMarkup]:
     base = get_public_base()
     if not game_rooms:
         text = "<b>🕹 ᴀᴄᴛɪᴠᴇ ɢᴀᴍᴇ ʀᴏᴏᴍs</b>\n<blockquote><code>Abhi koi active game room nahi hai.</code></blockquote>"
-        kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]
-        )
-        return text, kb
+        return text, InlineKeyboardMarkup([[InlineKeyboardButton("🎲 Create Game", callback_data="zb_newgame"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]])
     lines, rows = [], []
     for idx, g in enumerate(game_rooms.values(), 1):
         plist = g.seated_list()
@@ -1665,35 +1528,20 @@ def build_audio_menu(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
     for t in room.audio_tracks:
         mark = "✅ " if t["index"] == room.audio_index else ""
         lines.append(f"<b>{t['index'] + 1}.</b> <code>{mark}{html.escape(t['label'])}</code>")
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    f"{'✅ ' if t['index'] == room.audio_index else '🔊 '}{t['label']}",
-                    callback_data=f"zb_seta_{room.room_id}_{t['index']}",
-                )
-            ]
-        )
+        rows.append([InlineKeyboardButton(f"{'✅ ' if t['index'] == room.audio_index else '🔊 '}{t['label']}", callback_data=f"zb_seta_{room.room_id}_{t['index']}")])
     if not lines:
         lines.append("<code>Is movie me sirf 1 default audio track hai.</code>")
-    rows.append(
-        [InlineKeyboardButton("◀️ Movie Rooms", callback_data="zb_rooms"), InlineKeyboardButton("📋 Panel", callback_data="zb_home")]
-    )
-    text = (
-        f"<b>🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋs • {html.escape(room.title[:32])}</b>\n"
-        f"<blockquote>" + "\n".join(lines) + "</blockquote>\n"
+    rows.append([InlineKeyboardButton("◀️ Movie Rooms", callback_data="zb_rooms"), InlineKeyboardButton("📋 Panel", callback_data="zb_home")])
+    return (
+        f"<b>🔊 ᴀᴜᴅɪᴏ ᴛʀᴀᴄᴋs • {html.escape(room.title[:32])}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>\n"
         "<i>Kisi bhi track par tap karo — 5-12s me change hokar player me live switch ho jayega!</i>"
-    )
-    return text, InlineKeyboardMarkup(rows)
+    ), InlineKeyboardMarkup(rows)
 
 
 def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
     base = get_public_base()
     link = f"{base}/room/{room.room_id}"
-    audio_info = (
-        f"{room.current_audio_label()} ({len(room.audio_tracks)} tracks)"
-        if len(room.audio_tracks) > 1
-        else room.current_audio_label()
-    )
+    audio_info = f"{room.current_audio_label()} ({len(room.audio_tracks)} tracks)" if len(room.audio_tracks) > 1 else room.current_audio_label()
     text = (
         "<b>🎀 ᴢᴜʙɪ ᴄᴏᴢʏ ʀᴏᴏᴍ ʀᴇᴀᴅʏ</b>\n"
         f"<blockquote>"
@@ -1702,7 +1550,7 @@ def build_room_reply(room: MovieRoom) -> tuple[str, InlineKeyboardMarkup]:
         f"<b>◈ Audio :</b> <code>{html.escape(audio_info)}</code>\n"
         f"<b>◈ Link :</b> <code>{html.escape(link)}</code>"
         f"</blockquote>\n"
-        "<i>Link dost ko bhej do — koi bhi play/pause, seek ya audio change karega toh dono ka sync chalega!</i>"
+        "<i>Link dost ko bhej do — live mic pe baat karte hue movie dekho &amp; sync karo!</i>"
     )
     rows = []
     if base.startswith("https://"):
@@ -1723,18 +1571,12 @@ async def start_tg_save_job(target: Message, status_msg: Message):
     await ensure_disk_space(media.file_size, keep_room_id=room_id)
     if free_disk_bytes() < media.file_size + (300 * 1024 * 1024):
         raise ValueError(f"SSD par jagah kam hai (Free: {free_disk_gb()}). Clear Storage dabao.")
-    title = getattr(media, "file_name", None) or (
-        target.caption.splitlines()[0] if target.caption else "Zubi Movie.mp4"
-    )
-    room = MovieRoom(
-        room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}",
-        total_bytes=media.file_size, status="downloading", status_text="Downloading...",
-    )
+    title = getattr(media, "file_name", None) or (target.caption.splitlines()[0] if target.caption else "Zubi Movie.mp4")
+    room = MovieRoom(room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}", total_bytes=media.file_size, status="downloading", status_text="Downloading...")
     rooms[room_id] = room
     room.task = asyncio.create_task(download_tg_to_storage(room, target, notify_msg=status_msg))
 
 
-# ================= BOT COMMANDS =================
 @bot.on_message(filters.command(["start", "menu", "help", "site", "web"], prefixes=["/", "!"], case_sensitive=False))
 async def start_command(_, message: Message):
     await message.reply(render_main_menu_text(), reply_markup=build_main_menu_kb())
@@ -1754,25 +1596,19 @@ async def audio_command(_, message: Message):
             text, kb = build_audio_menu(room)
             return await wait_msg.edit(f"<b>✅ Audio Switched: {html.escape(info)}</b>\n\n" + text, reply_markup=kb)
         return await wait_msg.edit(f"<blockquote><code>{html.escape(info)}</code></blockquote>")
-
     text, kb = build_audio_menu(room)
     await message.reply(text, reply_markup=kb)
 
 
 @bot.on_message(filters.command("games", prefixes=["/", "!"], case_sensitive=False))
 async def games_command(_, message: Message):
-    kb = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
-            [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
-            [InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"), InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt")],
-            [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
-        ]
-    )
-    await message.reply(
-        "<b>🎮 ᴢᴜʙɪ ᴍᴜʟᴛɪᴘʟᴀʏᴇʀ ɢᴀᴍᴇs</b>\n<blockquote><code>Koi bhi game tap karo — turant shareable room link ban jayega!</code></blockquote>",
-        reply_markup=kb,
-    )
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
+        [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
+        [InlineKeyboardButton("🃏 Memory Match", callback_data="zb_mk_memory"), InlineKeyboardButton("🎀 Tic-Tac-Toe", callback_data="zb_mk_ttt")],
+        [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
+    ])
+    await message.reply("<b>🎮 ᴢᴜʙɪ ᴍᴜʟᴛɪᴘʟᴀʏᴇʀ ɢᴀᴍᴇs</b>\n<blockquote><code>Koi bhi game tap karo — turant shareable room link ban jayega!</code></blockquote>", reply_markup=kb)
 
 
 @bot.on_message(filters.command("setdomain", prefixes=["/", "!"], case_sensitive=False))
@@ -1781,15 +1617,9 @@ async def setdomain_command(_, message: Message):
     if not is_owner(message.from_user.id if message.from_user else None):
         return await message.reply("<blockquote><code>Sirf Bot Owner use kar sakta hai.</code></blockquote>")
     if len(message.command) < 2 or not message.command[1].startswith("https://"):
-        return await message.reply(
-            f"<blockquote><code>Current: {html.escape(vercel_domain or 'Not Set')}\n\n"
-            f"Usage: /setdomain https://your-project.vercel.app</code></blockquote>"
-        )
+        return await message.reply(f"<blockquote><code>Current: {html.escape(vercel_domain or 'Not Set')}\n\nUsage: /setdomain https://your-project.vercel.app</code></blockquote>")
     vercel_domain = message.command[1].strip().rstrip("/")
-    await message.reply(
-        f"<b>🎀 ᴠᴇʀᴄᴇʟ ᴅᴏᴍᴀɪɴ sᴀᴠᴇᴅ</b>\n<blockquote><code>{html.escape(vercel_domain)}</code></blockquote>",
-        reply_markup=build_main_menu_kb(),
-    )
+    await message.reply(f"<b>🎀 ᴠᴇʀᴄᴇʟ ᴅᴏᴍᴀɪɴ sᴀᴠᴇᴅ</b>\n<blockquote><code>{html.escape(vercel_domain)}</code></blockquote>", reply_markup=build_main_menu_kb())
 
 
 @bot.on_message(filters.command(["watch", "play"], prefixes=["/", "!"], case_sensitive=False))
@@ -1803,9 +1633,7 @@ async def watch_command(_, message: Message):
             if reply and (reply.video or reply.document):
                 await start_tg_save_job(reply, status_msg)
             else:
-                return await status_msg.edit(
-                    "<blockquote><code>Usage:\n/watch https://t.me/channel/123\nya /watch https://direct-link.mp4\nya video par reply karke /watch likho.</code></blockquote>"
-                )
+                return await status_msg.edit("<blockquote><code>Usage:\n/watch https://t.me/channel/123\nya /watch https://direct-link.mp4\nya video par reply karke /watch likho.</code></blockquote>")
         else:
             raw_link = message.command[1].strip()
             ch_id, msg_id = parse_tg_link(raw_link)
@@ -1818,10 +1646,7 @@ async def watch_command(_, message: Message):
                 clean_url = normalize_direct_url(raw_link)
                 title = clean_url.split("/")[-1].split("?")[0] or "Zubi Movie.mp4"
                 room_id = secrets.token_hex(4)
-                room = MovieRoom(
-                    room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}",
-                    status="downloading", status_text="Downloading URL...",
-                )
+                room = MovieRoom(room_id=room_id, title=title[:70], raw_path=STORAGE_DIR / f"{room_id}.raw{safe_ext(title)}", status="downloading", status_text="Downloading URL...")
                 rooms[room_id] = room
                 room.task = asyncio.create_task(download_http_to_storage(room, clean_url, notify_msg=status_msg))
             else:
@@ -1845,11 +1670,7 @@ async def dm_file_handler(_, message: Message):
 async def stop_action_command(_, message: Message):
     if not is_owner(message.from_user.id if message.from_user else None):
         return await message.reply("<blockquote><code>Sirf Bot Owner Action stop/restart kar sakta hai.</code></blockquote>")
-    await message.reply(
-        "<b>🛑 ᴄᴜʀʀᴇɴᴛ ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n"
-        "<blockquote><code>Abhi chal raha GitHub Action cleanly band ho raha hai.\n"
-        "(Auto-restart active hone par 20-30s me fresh Zubi online aa jayega.)</code></blockquote>"
-    )
+    await message.reply("<b>🛑 ᴄᴜʀʀᴇɴᴛ ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n<blockquote><code>Abhi chal raha GitHub Action cleanly band ho raha hai.\n(Auto-restart active hone par 20-30s me fresh Zubi online aa jayega.)</code></blockquote>")
     asyncio.create_task(trigger_action_stop(1.2))
 
 
@@ -1864,6 +1685,7 @@ async def status_command(_, message: Message):
         f"<b>◈ Tunnel :</b> <code>{html.escape(tunnel_url or 'Starting...')}</code>\n"
         f"<b>◈ Movies :</b> <code>{len(rooms)} saved</code>\n"
         f"<b>◈ Games :</b> <code>{len(game_rooms)} active</code>\n"
+        f"<b>◈ Voice Channels :</b> <code>{len(rtc_channels)} live</code>\n"
         f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
         f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>"
         f"</blockquote>",
@@ -1878,10 +1700,10 @@ async def clearall_command(_, message: Message):
     for rid in list(rooms.keys()):
         await delete_room(rid)
     game_rooms.clear()
+    rtc_channels.clear()
     await message.reply("<blockquote><code>Sabhi saved movies aur game rooms clear ho gaye!</code></blockquote>", reply_markup=build_main_menu_kb())
 
 
-# ================= INLINE BUTTON CALLBACKS =================
 @bot.on_callback_query(filters.regex(r"^zb_"))
 async def zubi_panel_callbacks(_, query: CallbackQuery):
     data = query.data
@@ -1904,30 +1726,24 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             f"<b>◈ Tunnel :</b> <code>{html.escape(tunnel_url or 'Starting...')}</code>\n"
             f"<b>◈ Movies :</b> <code>{len(rooms)} saved</code>\n"
             f"<b>◈ Games :</b> <code>{len(game_rooms)} active</code>\n"
+            f"<b>◈ Voice Channels :</b> <code>{len(rtc_channels)} live</code>\n"
             f"<b>◈ Free SSD :</b> <code>{free_disk_gb()}</code>\n"
             f"<b>◈ Run ID :</b> <code>{GH_RUN_ID or 'Local'}</code>"
             f"</blockquote>"
         )
-        kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("↻ Refresh", callback_data="zb_status"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]
-        )
         with suppress(MessageNotModified):
-            await query.message.edit_text(text, reply_markup=kb)
+            await query.message.edit_text(text, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("↻ Refresh", callback_data="zb_status"), InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]))
         return await query.answer()
 
     if data == "zb_domain":
         text = (
             "<b>🌐 ᴢᴜʙɪ ᴅᴏᴍᴀɪɴ &amp; ᴛᴜɴɴᴇʟ</b>\n"
-            f"<blockquote>"
-            f"<b>◈ Vercel Domain :</b> <code>{html.escape(vercel_domain or 'Not Set')}</code>\n"
+            f"<blockquote><b>◈ Vercel Domain :</b> <code>{html.escape(vercel_domain or 'Not Set')}</code>\n"
             f"<b>◈ Live Tunnel :</b> <code>{html.escape(tunnel_url or 'Starting...')}</code>\n\n"
-            f"Domain set karne ke liye bhejo:\n<code>/setdomain https://your-project.vercel.app</code>"
-            f"</blockquote>"
+            f"Domain set karne ke liye bhejo:\n<code>/setdomain https://your-project.vercel.app</code></blockquote>"
         )
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                text, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Back", callback_data="zb_home")]])
-            )
+            await query.message.edit_text(text, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("◀️ Back", callback_data="zb_home")]]))
         return await query.answer()
 
     if data == "zb_rooms":
@@ -1955,9 +1771,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             return await query.answer("Room nahi mila.", show_alert=True)
         await query.answer("🔊 Switching audio track (5-12s)...")
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                f"<b>🔊 sᴡɪᴛᴄʜɪɴɢ ᴀᴜᴅɪᴏ...</b>\n<blockquote><code>{html.escape(room.title[:40])}\nNaya audio track prepare ho raha hai (5-12s)...</code></blockquote>"
-            )
+            await query.message.edit_text(f"<b>🔊 sᴡɪᴛᴄʜɪɴɢ ᴀᴜᴅɪᴏ...</b>\n<blockquote><code>{html.escape(room.title[:40])}\nNaya audio track prepare ho raha hai (5-12s)...</code></blockquote>")
         ok, info = await switch_room_audio(room, int(idx_str), actor=actor)
         text, kb = build_audio_menu(room)
         prefix = f"<b>✅ Active Audio: {html.escape(info)}</b>\n\n" if ok else f"<b>⚠️ {html.escape(info)}</b>\n\n"
@@ -1976,19 +1790,14 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         return
 
     if data == "zb_newgame":
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
-                [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
-                [InlineKeyboardButton("🔴 Connect 4", callback_data="zb_mk_c4"), InlineKeyboardButton("⭕ Tic-Tac-Toe", callback_data="zb_mk_ttt")],
-                [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
-            ]
-        )
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🎲 Ludo", callback_data="zb_mk_ludo"), InlineKeyboardButton("♟️ Chess", callback_data="zb_mk_chess")],
+            [InlineKeyboardButton("🎯 Carrom", callback_data="zb_mk_carrom"), InlineKeyboardButton("🐍 Saanp Seedhi", callback_data="zb_mk_snakes")],
+            [InlineKeyboardButton("🃏 Memory Match", callback_data="zb_mk_memory"), InlineKeyboardButton("🎀 Tic-Tac-Toe", callback_data="zb_mk_ttt")],
+            [InlineKeyboardButton("◀️ Back to Panel", callback_data="zb_home")],
+        ])
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                "<b>🎲 ᴄʀᴇᴀᴛᴇ ᴍᴜʟᴛɪᴘʟᴀʏᴇʀ ɢᴀᴍᴇ</b>\n<blockquote><code>Konsa game khelna hai? 1 tap me room link ban jayega!</code></blockquote>",
-                reply_markup=kb,
-            )
+            await query.message.edit_text("<b>🎲 ᴄʀᴇᴀᴛᴇ ᴍᴜʟᴛɪᴘʟᴀʏᴇʀ ɢᴀᴍᴇ</b>\n<blockquote><code>Konsa game khelna hai? 1 tap me room link ban jayega!</code></blockquote>", reply_markup=kb)
         return await query.answer()
 
     if data.startswith("zb_mk_"):
@@ -1996,12 +1805,10 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         link = f"{base}/game/{gr.game_id}"
         text = (
             f"<b>{gr.emoji} {gr.title.upper()} ʀᴏᴏᴍ ʀᴇᴀᴅʏ</b>\n"
-            f"<blockquote>"
-            f"<b>◈ Room ID :</b> <code>#{gr.game_id}</code>\n"
+            f"<blockquote><b>◈ Room ID :</b> <code>#{gr.game_id}</code>\n"
             f"<b>◈ Players :</b> <code>Up to {gr.max_players}</code>\n"
-            f"<b>◈ Link :</b> <code>{html.escape(link)}</code>"
-            f"</blockquote>\n"
-            "<i>Ye link apne dost ko bhej do aur saath khelo!</i>"
+            f"<b>◈ Link :</b> <code>{html.escape(link)}</code></blockquote>\n"
+            "<i>Ye link apne dost ko bhej do aur live mic par baat karte hue khelo!</i>"
         )
         rows = []
         if base.startswith("https://"):
@@ -2020,7 +1827,9 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
     if data.startswith("zb_delg_"):
         if not is_owner(uid):
             return await query.answer("Sirf Owner delete kar sakta hai.", show_alert=True)
-        game_rooms.pop(data[8:], None)
+        gid = data[8:]
+        game_rooms.pop(gid, None)
+        rtc_channels.pop(f"g_{gid}", None)
         await query.answer("Game room deleted")
         text, kb = render_games_panel()
         with suppress(MessageNotModified):
@@ -2030,14 +1839,8 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
     if data == "zb_clear_ask":
         if not is_owner(uid):
             return await query.answer("Sirf Owner clear kar sakta hai.", show_alert=True)
-        kb = InlineKeyboardMarkup(
-            [[InlineKeyboardButton("✅ Yes, Clear All", callback_data="zb_clear_yes"), InlineKeyboardButton("✕ Cancel", callback_data="zb_home")]]
-        )
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                "<b>🗑 ᴄʟᴇᴀʀ sᴛᴏʀᴀɢᴇ?</b>\n<blockquote><code>Sabhi saved movies aur active game rooms delete ho jayenge.</code></blockquote>",
-                reply_markup=kb,
-            )
+            await query.message.edit_text("<b>🗑 ᴄʟᴇᴀʀ sᴛᴏʀᴀɢᴇ?</b>\n<blockquote><code>Sabhi saved movies aur active game rooms delete ho jayenge.</code></blockquote>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ Yes, Clear All", callback_data="zb_clear_yes"), InlineKeyboardButton("✕ Cancel", callback_data="zb_home")]]))
         return await query.answer()
 
     if data == "zb_clear_yes":
@@ -2046,6 +1849,7 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
         for rid in list(rooms.keys()):
             await delete_room(rid)
         game_rooms.clear()
+        rtc_channels.clear()
         await query.answer("All movies & games cleared!")
         with suppress(MessageNotModified):
             await query.message.edit_text(render_main_menu_text(), reply_markup=build_main_menu_kb())
@@ -2054,19 +1858,8 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
     if data == "zb_stop_ask":
         if not is_owner(uid):
             return await query.answer("Sirf Owner Action stop kar sakta hai.", show_alert=True)
-        kb = InlineKeyboardMarkup(
-            [
-                [InlineKeyboardButton("🛑 Confirm Stop Action", callback_data="zb_stop_yes")],
-                [InlineKeyboardButton("◀️ Cancel", callback_data="zb_home")],
-            ]
-        )
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                "<b>🛑 sᴛᴏᴘ / ʀᴇsᴛᴀʀᴛ ɢɪᴛʜᴜʙ ᴀᴄᴛɪᴏɴ?</b>\n"
-                "<blockquote><code>Current Action cleanly band ho jayega.\n"
-                "Agar restart.yml ON hai toh 20-30s me fresh Zubi online aa jayega.</code></blockquote>",
-                reply_markup=kb,
-            )
+            await query.message.edit_text("<b>🛑 sᴛᴏᴘ / ʀᴇsᴛᴀʀᴛ ɢɪᴛʜᴜʙ ᴀᴄᴛɪᴏɴ?</b>\n<blockquote><code>Current Action cleanly band ho jayega.\nAgar restart.yml ON hai toh 20-30s me fresh Zubi online aa jayega.</code></blockquote>", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛑 Confirm Stop Action", callback_data="zb_stop_yes")], [InlineKeyboardButton("◀️ Cancel", callback_data="zb_home")]]))
         return await query.answer()
 
     if data == "zb_stop_yes":
@@ -2074,20 +1867,17 @@ async def zubi_panel_callbacks(_, query: CallbackQuery):
             return await query.answer("Owner only.", show_alert=True)
         await query.answer("Stopping current GitHub Action...")
         with suppress(MessageNotModified):
-            await query.message.edit_text(
-                "<b>🛑 ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n"
-                "<blockquote><code>Current GitHub Action band kar diya gaya hai.</code></blockquote>"
-            )
+            await query.message.edit_text("<b>🛑 ᴀᴄᴛɪᴏɴ sᴛᴏᴘᴘɪɴɢ...</b>\n<blockquote><code>Current GitHub Action band kar diya gaya hai.</code></blockquote>")
         asyncio.create_task(trigger_action_stop(1.2))
         return
 
 
-# ================= STARTUP =================
 async def start_web_server() -> web.AppRunner:
     app = web.Application(client_max_size=UPLOAD_CHUNK_LIMIT_MB * 1024 * 1024)
-    # Movie Pages & APIs
     app.router.add_get("/", home_page_handler)
     app.router.add_get("/room/{room_id}", room_page_handler)
+    app.router.add_get("/games", games_lobby_handler)
+    app.router.add_get("/game/{game_id}", game_room_page_handler)
     app.router.add_get("/media/{room_id}", media_file_handler)
     app.router.add_get("/api/rooms", api_list_rooms)
     app.router.add_delete("/api/rooms/{room_id}", api_delete_room)
@@ -2099,14 +1889,13 @@ async def start_web_server() -> web.AppRunner:
     app.router.add_post("/api/sync/{room_id}", api_sync_post)
     app.router.add_get("/api/audio/{room_id}", api_audio_get)
     app.router.add_post("/api/audio/{room_id}", api_audio_post)
-    # Multiplayer Games Pages & APIs
-    app.router.add_get("/games", games_lobby_handler)
-    app.router.add_get("/game/{game_id}", game_room_page_handler)
     app.router.add_get("/api/games", api_list_games)
     app.router.add_post("/api/games/create", api_create_game)
     app.router.add_delete("/api/games/{game_id}", api_delete_game)
     app.router.add_get("/api/games/{game_id}/sync", api_game_sync_get)
     app.router.add_post("/api/games/{game_id}/sync", api_game_sync_post)
+    app.router.add_get("/api/rtc/{channel_id}", api_rtc_get)
+    app.router.add_post("/api/rtc/{channel_id}", api_rtc_post)
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
@@ -2121,9 +1910,9 @@ async def register_commands():
         BotCommand("menu", "Zubi Control Panel buttons dekhein"),
         BotCommand("watch", "Telegram link ya direct URL ko Zubi me save karein"),
         BotCommand("audio", "Dual-audio movie ka audio track change karein"),
-        BotCommand("games", "Ludo, Chess, Carrom, Saanp Seedhi room banayein"),
+        BotCommand("games", "Ludo, Chess, Carrom, Saanp Seedhi, Memory & TTT"),
         BotCommand("setdomain", "Permanent Vercel domain set karein"),
-        BotCommand("status", "Uptime, storage aur active rooms dekhein"),
+        BotCommand("status", "Uptime, storage, voice aur active rooms dekhein"),
         BotCommand("clearall", "Sabhi movies aur game rooms clear karein"),
         BotCommand("stopaction", "Current GitHub Action band/restart karein"),
     ]
