@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://weddings-ones-foundations-static.trycloudflare.com/$1"
+      "destination": "https://manufacturers-deviant-candidates-registered.trycloudflare.com/$1"
     }
   ]
 }
