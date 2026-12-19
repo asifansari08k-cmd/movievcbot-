@@ -1,6 +1,4 @@
-# Zubi — Neo-Brutalist Cozy UI + Full Real Backend Working (Zero Dummy Data)
-
-APP_HTML = r"""<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -1390,8 +1388,7 @@ APP_HTML = r"""<!DOCTYPE html>
       });
     }, 180);
 
-    // === PART 2 YAHAN PASTE KARNA ===
-// ==================== APP STATE, LIVE ROOMS & UPLOAD ====================
+    // ==================== APP STATE, LIVE ROOMS & UPLOAD ====================
     let rooms = [];
     let lastRoomsHash = '';
     let activeGamesCache = [];
@@ -3026,4 +3023,3 @@ APP_HTML = r"""<!DOCTYPE html>
   </script>
 </body>
 </html>
-"""
