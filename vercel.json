@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://manufacturers-deviant-candidates-registered.trycloudflare.com/$1"
+      "destination": "https://stories-employees-dominant-memorabilia.trycloudflare.com/$1"
     }
   ]
 }
