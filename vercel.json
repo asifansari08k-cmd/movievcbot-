@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://clinics-again-quotations-olive.trycloudflare.com/$1"
+      "destination": "https://weddings-ones-foundations-static.trycloudflare.com/$1"
     }
   ]
 }
