@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://pending-directly-shopper-conclusion.trycloudflare.com/$1"
+      "destination": "https://reality-automobiles-incidence-treating.trycloudflare.com/$1"
     }
   ]
 }
