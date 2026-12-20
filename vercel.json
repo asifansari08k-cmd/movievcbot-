@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://innovations-productivity-pix-eventually.trycloudflare.com/$1"
+      "destination": "https://pending-directly-shopper-conclusion.trycloudflare.com/$1"
     }
   ]
 }
