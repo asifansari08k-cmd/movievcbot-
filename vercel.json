@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://advantage-castle-excited-lisa.trycloudflare.com/$1"
+      "destination": "https://innovations-productivity-pix-eventually.trycloudflare.com/$1"
     }
   ]
 }
