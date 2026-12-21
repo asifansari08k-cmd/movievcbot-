@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://missions-val-order-meet.trycloudflare.com/$1"
+      "destination": "https://timely-grows-decided-luxury.trycloudflare.com/$1"
     }
   ]
 }
