@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://reality-automobiles-incidence-treating.trycloudflare.com/$1"
+      "destination": "https://highest-acting-gmc-mit.trycloudflare.com/$1"
     }
   ]
 }
