@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://highest-acting-gmc-mit.trycloudflare.com/$1"
+      "destination": "https://postings-axis-goto-nhs.trycloudflare.com/$1"
     }
   ]
 }
