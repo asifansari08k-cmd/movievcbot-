@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://timely-grows-decided-luxury.trycloudflare.com/$1"
+      "destination": "https://pointed-against-gently-equations.trycloudflare.com/$1"
     }
   ]
 }
