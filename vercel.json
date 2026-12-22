@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://pointed-against-gently-equations.trycloudflare.com/$1"
+      "destination": "https://massive-queries-staff-cold.trycloudflare.com/$1"
     }
   ]
 }
