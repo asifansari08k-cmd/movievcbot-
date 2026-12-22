@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://olive-apr-spare-kitchen.trycloudflare.com/$1"
+      "destination": "https://flashing-jul-python-participating.trycloudflare.com/$1"
     }
   ]
 }
