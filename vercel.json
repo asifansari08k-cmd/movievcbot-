@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://greater-billing-lung-prototype.trycloudflare.com/$1"
+      "destination": "https://noon-hotel-cyber-beach.trycloudflare.com/$1"
     }
   ]
 }
