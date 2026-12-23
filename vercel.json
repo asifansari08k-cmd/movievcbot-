@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://noon-hotel-cyber-beach.trycloudflare.com/$1"
+      "destination": "https://seo-proposals-celtic-peripheral.trycloudflare.com/$1"
     }
   ]
 }
