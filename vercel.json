@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://flashing-jul-python-participating.trycloudflare.com/$1"
+      "destination": "https://judges-bids-tries-seeks.trycloudflare.com/$1"
     }
   ]
 }
