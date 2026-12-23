@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://judges-bids-tries-seeks.trycloudflare.com/$1"
+      "destination": "https://greater-billing-lung-prototype.trycloudflare.com/$1"
     }
   ]
 }
