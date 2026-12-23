@@ -44,7 +44,7 @@ from ui import HOME_HTML, PLAYER_HTML
 # ================= CONFIG =================
 API_ID = 37314366
 API_HASH = "bd4c934697e7e91942ac911a5a287b46"
-BOT_TOKEN = "9217689066:AAFE4YGyro0KHjshgsv5kNtjuhibnvwbY_o"
+BOT_TOKEN = "8733548168:AAESKqDm4NRusB3ohjsp8At1kk1TiZDqJ0s"
 
 # Bot Owner ID (Admin buttons, /stopaction, /restart, /setdomain, /clearall sirf is ID par chalenge)
 OWNER_ID = 9199947957
