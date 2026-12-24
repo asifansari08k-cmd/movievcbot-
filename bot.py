@@ -47,7 +47,7 @@ API_HASH = "bd4c934697e7e91942ac911a5a287b46"
 BOT_TOKEN = "8733548168:AAESKqDm4NRusB3ohjsp8At1kk1TiZDqJ0s"
 
 # Bot Owner ID (Admin buttons, /stopaction, /restart, /setdomain, /clearall sirf is ID par chalenge)
-OWNER_ID = 9199947957
+OWNER_ID = 8558656037
 
 # Apna permanent Vercel domain yahan daal do (e.g. "https://movievcbot-bymm-phi.vercel.app")
 VERCEL_DOMAIN = os.environ.get("VERCEL_DOMAIN", "").strip().rstrip("/")
