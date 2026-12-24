@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://candidates-impression-madrid-football.trycloudflare.com/$1"
+      "destination": "https://elliott-exciting-ryan-proposed.trycloudflare.com/$1"
     }
   ]
 }
