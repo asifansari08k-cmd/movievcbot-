@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://thesis-continental-acknowledge-correct.trycloudflare.com/$1"
+      "destination": "https://strong-intensity-country-survivor.trycloudflare.com/$1"
     }
   ]
 }
