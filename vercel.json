@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://seo-proposals-celtic-peripheral.trycloudflare.com/$1"
+      "destination": "https://thesis-continental-acknowledge-correct.trycloudflare.com/$1"
     }
   ]
 }
