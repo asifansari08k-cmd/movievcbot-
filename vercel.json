@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://strong-intensity-country-survivor.trycloudflare.com/$1"
+      "destination": "https://candidates-impression-madrid-football.trycloudflare.com/$1"
     }
   ]
 }
