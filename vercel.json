@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://newest-polymer-toolbar-coated.trycloudflare.com/$1"
+      "destination": "https://rubber-beverage-blvd-mainly.trycloudflare.com/$1"
     }
   ]
 }
