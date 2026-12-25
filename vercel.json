@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://elliott-exciting-ryan-proposed.trycloudflare.com/$1"
+      "destination": "https://newest-polymer-toolbar-coated.trycloudflare.com/$1"
     }
   ]
 }
