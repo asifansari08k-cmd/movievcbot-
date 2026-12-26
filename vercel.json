@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://season-buying-improve-reduces.trycloudflare.com/$1"
+      "destination": "https://avi-expanded-determines-technician.trycloudflare.com/$1"
     }
   ]
 }
