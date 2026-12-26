@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://rubber-beverage-blvd-mainly.trycloudflare.com/$1"
+      "destination": "https://counseling-flu-persons-essential.trycloudflare.com/$1"
     }
   ]
 }
