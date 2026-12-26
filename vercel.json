@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://counseling-flu-persons-essential.trycloudflare.com/$1"
+      "destination": "https://meanwhile-need-page-avi.trycloudflare.com/$1"
     }
   ]
 }
