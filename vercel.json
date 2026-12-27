@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://predicted-pdas-contributed-deal.trycloudflare.com/$1"
+      "destination": "https://lone-george-printed-tagged.trycloudflare.com/$1"
     }
   ]
 }
