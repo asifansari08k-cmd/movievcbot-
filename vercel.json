@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://avi-expanded-determines-technician.trycloudflare.com/$1"
+      "destination": "https://predicted-pdas-contributed-deal.trycloudflare.com/$1"
     }
   ]
 }
