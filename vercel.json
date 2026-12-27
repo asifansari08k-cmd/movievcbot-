@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://lone-george-printed-tagged.trycloudflare.com/$1"
+      "destination": "https://byte-pop-era-top.trycloudflare.com/$1"
     }
   ]
 }
