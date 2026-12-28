@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://byte-pop-era-top.trycloudflare.com/$1"
+      "destination": "https://parental-disposal-gods-mitsubishi.trycloudflare.com/$1"
     }
   ]
 }
