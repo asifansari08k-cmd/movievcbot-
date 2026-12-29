@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://obligation-allied-tony-mean.trycloudflare.com/$1"
+      "destination": "https://acrobat-unexpected-gaming-taught.trycloudflare.com/$1"
     }
   ]
 }
