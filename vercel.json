@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://easy-con-displayed-cheaper.trycloudflare.com/$1"
+      "destination": "https://obligation-allied-tony-mean.trycloudflare.com/$1"
     }
   ]
 }
