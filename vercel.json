@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://acrobat-unexpected-gaming-taught.trycloudflare.com/$1"
+      "destination": "https://glass-championships-miller-sustained.trycloudflare.com/$1"
     }
   ]
 }
