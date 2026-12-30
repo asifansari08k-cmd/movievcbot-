@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://elections-restore-appreciated-discrimination.trycloudflare.com/$1"
+      "destination": "https://noble-widespread-micro-indoor.trycloudflare.com/$1"
     }
   ]
 }
