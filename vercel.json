@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://glass-championships-miller-sustained.trycloudflare.com/$1"
+      "destination": "https://elections-restore-appreciated-discrimination.trycloudflare.com/$1"
     }
   ]
 }
