@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://views-notebooks-viking-equipment.trycloudflare.com/$1"
+      "destination": "https://financial-attention-norfolk-grown.trycloudflare.com/$1"
     }
   ]
 }
