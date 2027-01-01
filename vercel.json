@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://amber-holland-white-dis.trycloudflare.com/$1"
+      "destination": "https://jungle-concept-lets-restrict.trycloudflare.com/$1"
     }
   ]
 }
