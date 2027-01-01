@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://financial-attention-norfolk-grown.trycloudflare.com/$1"
+      "destination": "https://adipex-conduct-zoloft-gain.trycloudflare.com/$1"
     }
   ]
 }
