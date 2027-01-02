@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://inns-softball-cite-reef.trycloudflare.com/$1"
+      "destination": "https://lancaster-fantasy-ericsson-receptor.trycloudflare.com/$1"
     }
   ]
 }
