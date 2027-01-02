@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://jungle-concept-lets-restrict.trycloudflare.com/$1"
+      "destination": "https://inns-softball-cite-reef.trycloudflare.com/$1"
     }
   ]
 }
